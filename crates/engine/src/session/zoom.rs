@@ -38,6 +38,29 @@ impl Session {
         }
     }
 
+    /// Best 3D object snap at projected camera coordinate `cam_uv` in non-Top Model views.
+    pub fn snap_3d(&self, cam_uv: Vec2, aperture: f64) -> Option<crate::snap3d::SnapHit3d> {
+        if self.space() != Space::Model {
+            return None;
+        }
+        let cam = self.camera3d();
+        if cam.is_plan_top() {
+            return None;
+        }
+        let d = self.doc().ok()?;
+        let osmode = self.drafting_settings().osmode;
+        crate::snap3d::snap_in_3d(d, self.viewport_frozen(), &cam, cam_uv, aperture, osmode)
+    }
+
+    /// Unproject a projected camera coordinate `cam_uv` onto the active UCS XY plane (at `ELEVATION`).
+    pub fn unproject_to_ucs_plane(&self, cam_uv: Vec2) -> Option<Vec3> {
+        let cam = self.camera3d();
+        let u = self.input_ucs();
+        let elev = self.doc().map(|d| d.header.elevation()).unwrap_or(0.0);
+        let z = u.z().normalized();
+        cam.unproject_to_plane(cam_uv, u.origin + z * elev, z)
+    }
+
     /// The limits of the space being edited: the sheet in paper space, else LIMMIN/LIMMAX.
     pub fn zoom_limits(&self) -> Result<Bounds2> {
         let d = self.doc()?;

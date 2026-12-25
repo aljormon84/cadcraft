@@ -1,4 +1,4 @@
-# AI Agent Reference — 3D Visualization & Navigation (Milestone 1)
+# AI Agent Reference — 3D Visualization, Interaction & Solid Modeling (Milestones 1–3)
 
 ## Critical Invariants (*DO NOT VIOLATE*)
 
@@ -41,17 +41,25 @@ flowchart TD
 | Layer | File | Responsibility |
 |---|---|---|
 | L0 | `crates/geom/src/camera.rs` | `Camera3d` (`TOP`, `from_view_dir`, `is_plan_top`, `project`, `project_with_depth`, `project_vec`, `depth`, `unproject_to_plane`, `orbit`, `view_label`) + 4 unit tests |
-| L0 | `crates/geom/src/lib.rs` | Re-exports `Camera3d` |
+| L0 | `crates/geom/src/csg3d.rs` | Clean-room BSP-tree 3D CSG (`Mesh3d`, `BoolOp3d`, `CsgError`, `csg_boolean`, `slice_mesh` with closed caps, `mesh_mass_properties` signed-tetrahedra volume/area/centroid/inertia, `MAX_CSG_POLYS` guard) + 4 unit tests |
+| L0 | `crates/geom/src/lib.rs` | Re-exports `Camera3d` and `pub mod csg3d` |
 | L2 | `crates/render/src/display.rs` | Adds `pub depth_ordered: bool` to `DisplayList` |
 | L2 | `crates/render/src/view3d.rs` | `VisualStyle`, `projected_extents`, `build_3d` (3D entity projection, OCS, `THICKNESS` side walls, recursive `Insert` expansion, two-light/Gooch/Grayscale/X-Ray/Hidden shading, back-to-front painter's sort) + 3 unit tests |
 | L2 | `crates/render/src/pipeline.rs` | Dispatches `Space::Model` non-Top or non-`2dWireframe` builds to `view3d::build_3d` |
 | L2 | `crates/render/src/lib.rs` | Re-exports `VisualStyle` and `projected_extents` |
+| L4 | `crates/engine/src/select3d.rs` | Depth-ordered 3D picking (`pick_in_3d`, `pick_all_in_3d` with shaded face hits) and 3D window/crossing/polygon selection (`select_window_in_3d`, `select_polygon_in_3d`), dispatched from `select.rs` only for non-Top Model views |
+| L4 | `crates/engine/src/snap3d.rs` | 3D OSNAP (`SnapHit3d`, `snap_in_3d`, `snap_all_in_3d` for `END`/`MID`/`CEN`/`NOD`/`NEA` preserving exact 3D Z) |
+| L4 | `crates/engine/src/cmd/solid3d.rs` | `Mesh3d <-> PolyfaceMesh` / `Face3d` / extruded closed-loop conversion helpers |
+| L4 | `crates/engine/src/cmd/inquiry/regions.rs` | Extends `UNION`, `SUBTRACT`, `INTERSECT`, and `MASSPROP` to 3D `PolyfaceMesh` solids while preserving 2D `Region` paths untouched |
+| L4 | `crates/engine/src/cmd/ops3d.rs` | Implements `CONVTOSOLID` (`PolyfaceMesh` creation) and upgrades `SLICE` with exact capped `csg3d::slice_mesh` |
 | L4 | `crates/engine/src/doc_state.rs` | `DocState::set_view_dir_quiet(&mut self, dir: Vec3)` |
-| L4 | `crates/engine/src/session/zoom.rs` | `Session::camera3d`, `visual_style`, `orbit_active`, `orbit_quiet`, `set_view_dir_quiet`; updates `zoom_extents` to use `cadcraft_render::projected_extents` in non-Top Model views |
+| L4 | `crates/engine/src/session/zoom.rs` | `Session::camera3d`, `visual_style`, `orbit_active`, `orbit_quiet`, `set_view_dir_quiet`, `snap_3d`, `unproject_to_ucs_plane`; updates `zoom_extents` to use `cadcraft_render::projected_extents` in non-Top Model views |
 | L4 | `crates/engine/src/cmd/views3d.rs` | `run_preset_view` auto-calls `s.zoom_extents()` when `!s.doc()?.model.is_empty()` |
-| L4 Tests | `crates/engine/tests/it/view3d_milestone1.rs` | Integration tests for projected `zoom_extents`, quiet orbit undo isolation, and headless multi-style 3D rasterization (registered in `crates/engine/tests/it/main.rs`) |
+| L4 Tests | `crates/engine/tests/it/view3d_milestone1.rs` | Integration tests for projected `zoom_extents`, quiet orbit undo isolation, and headless multi-style 3D rasterization |
+| L4 Tests | `crates/engine/tests/it/view3d_milestone2_3.rs` | Integration tests for 3D depth-ordered picking, 3D window selection, 3D OSNAP, UCS unprojection, `CONVTOSOLID`, CSG `UNION`/`SUBTRACT`/`SLICE`, 3D `MASSPROP`, and DXF round-trip |
 | L5 | `crates/ui-egui/src/gpu.rs` | `build_mesh_until` draw-order `breaks` when `list.depth_ordered` is true + unit test |
-| L5 | `crates/ui-egui/src/canvas.rs` | `Shift`+Middle-drag 3D orbit (Model space), primary-drag orbit while `orbit_active()`, excludes `orbit_active()` from `press_takes()` & grip clicks, passes `app` to `viewport_label` |
+| L5 | `crates/ui-egui/src/canvas.rs` | `Shift`+Middle-drag 3D orbit (Model space), primary-drag orbit while `orbit_active()`, `CanvasState::snap3d` 3D point submission in `pick_command_point`, passes `app` to `viewport_label` |
+| L5 | `crates/ui-egui/src/canvas/cursor.rs` | `effective_point` 3D branch: resolves `Session::snap_3d` (with screen-projected OSNAP marker) or `Session::unproject_to_ucs_plane` in non-Top Model views |
 | L5 | `crates/ui-egui/src/canvas/grid.rs` | `draw_grid_3d` (projected UCS XY ground grid + infinite clipped 3D X/Y/Z axes) |
 | L5 | `crates/ui-egui/src/canvas/widgets.rs` | Dynamic `viewport_label(app, p, rect)` and 3D colored `draw_ucs_icon` with blue Z arm (`#4c8bf5`) |
 | L5 | `crates/ui-egui/src/viewcube.rs` | 3D projected ViewCube (`project_faces`, `paint_cube`, `paint_compass`, `handle_input` click/drag/context-menu), `IconPlace::z` 3D projection + unit tests |

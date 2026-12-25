@@ -37,6 +37,7 @@ mod mleader_edit;
 mod modeling3d;
 mod modify;
 mod ops3d;
+pub(crate) mod solid3d;
 mod vertexedit;
 pub(crate) use modify::Erased;
 pub use modify::applied_scale_factor;

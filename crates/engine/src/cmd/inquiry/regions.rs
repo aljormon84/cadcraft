@@ -1,11 +1,13 @@
 //! Exact 2D region booleans (UNION, SUBTRACT, INTERSECT) and analytical MASSPROP over
 //! line+arc boundaries.
 
-use cadcraft_doc::{EntityKind, Handle, HatchLoop, MAX_REGION_LOOPS, Region};
+use cadcraft_doc::{EntityKind, Handle, HatchLoop, MAX_REGION_LOOPS, PolyfaceMesh, Region};
 use cadcraft_geom::bool2d::{BoolError, BoolOp, boolean_regions};
+use cadcraft_geom::csg3d::{BoolOp3d, CsgError, csg_boolean, mesh_mass_properties};
 use serde_json::{Value, json};
 
 use super::super::machines::{SelOutcome, SelectPhase, SelectRun};
+use super::super::solid3d::{mesh_to_polyface, polyface_to_mesh};
 use super::super::{CommandSpec, bad, targets};
 
 use super::SelfCheck;
@@ -101,8 +103,68 @@ fn apply(s: &mut Session, keep: Handle, r: Region, erase: &[Handle]) -> Result<(
     Ok(())
 }
 
+/// The 3D polyface solids among `hs` (others are left alone).
+fn solids3d(s: &Session, hs: &[Handle]) -> Result<Vec<(Handle, PolyfaceMesh)>> {
+    let d = s.doc()?;
+    Ok(hs
+        .iter()
+        .filter_map(|h| match &d.entity(*h)?.kind {
+            EntityKind::PolyfaceMesh(pm) => Some((*h, pm.clone())),
+            _ => None,
+        })
+        .collect())
+}
+
+fn csg_err(e: CsgError) -> EngineError {
+    match e {
+        CsgError::TooComplex => other("These 3D solids are too complex to combine."),
+        CsgError::NonFinite => other("3D solids with non-finite coordinates can't be combined."),
+    }
+}
+
+fn apply_solid3d(s: &mut Session, keep: Handle, pm: PolyfaceMesh, erase: &[Handle]) -> Result<()> {
+    let d = s.doc_mut()?;
+    for h in erase.iter().filter(|h| **h != keep) {
+        d.remove_entity(*h);
+    }
+    if pm.faces.is_empty() {
+        d.remove_entity(keep);
+    } else {
+        d.modify_entity(keep, |e| e.kind = EntityKind::PolyfaceMesh(pm))?;
+    }
+    Ok(())
+}
+
+fn fold_solids3d(s: &mut Session, ss: &[(Handle, PolyfaceMesh)], op: Op) -> Result<Value> {
+    let Some(((h0, first), rest)) = ss.split_first() else { return Err(other("Select at least one region or 3D solid.")) };
+    let bop = match op {
+        Op::Union => BoolOp3d::Union,
+        Op::Subtract => BoolOp3d::Subtract,
+        Op::Intersect => BoolOp3d::Intersect,
+    };
+    let mut acc = polyface_to_mesh(first);
+    for (_, pm) in rest {
+        acc = csg_boolean(&acc, &polyface_to_mesh(pm), bop).map_err(csg_err)?;
+    }
+    let pm = mesh_to_polyface(&acc);
+    let empty = pm.faces.is_empty();
+    let all: Vec<Handle> = ss.iter().map(|(h, _)| *h).collect();
+    apply_solid3d(s, *h0, pm, &all)?;
+    Ok(json!({
+        "handle": if empty { Value::Null } else { json!(h0.hex()) },
+        "message": if empty { "The result is empty: the solids were erased." } else { "" }
+    }))
+}
+
 fn fold(s: &mut Session, hs: &[Handle], op: Op) -> Result<Value> {
     let rs = regions(s, hs)?;
+    if rs.is_empty() {
+        let ss = solids3d(s, hs)?;
+        if !ss.is_empty() {
+            return fold_solids3d(s, &ss, op);
+        }
+        return Err(other("Select at least one region."));
+    }
     let Some(((h0, first), rest)) = rs.split_first() else { return Err(other("Select at least one region.")) };
     let mut acc = first.clone();
     for (_, r) in rest {
@@ -134,8 +196,37 @@ fn handles(p: &Value, key: &str) -> Result<Vec<Handle>> {
         .map(super::super::distinct)
 }
 
+fn subtract_solids3d(s: &mut Session, a: &[(Handle, PolyfaceMesh)], b: &[(Handle, PolyfaceMesh)]) -> Result<Value> {
+    let Some(((h0, first), rest)) = a.split_first() else { return Err(other("Select regions or 3D solids to subtract from.")) };
+    let mut acc = polyface_to_mesh(first);
+    for (_, pm) in rest {
+        acc = csg_boolean(&acc, &polyface_to_mesh(pm), BoolOp3d::Union).map_err(csg_err)?;
+    }
+    for (h, pm) in b {
+        if a.iter().any(|(x, _)| x == h) {
+            return Err(other("A 3D solid can't be subtracted from itself."));
+        }
+        acc = csg_boolean(&acc, &polyface_to_mesh(pm), BoolOp3d::Subtract).map_err(csg_err)?;
+    }
+    let pm = mesh_to_polyface(&acc);
+    let empty = pm.faces.is_empty();
+    let all: Vec<Handle> = a.iter().chain(b).map(|(h, _)| *h).collect();
+    apply_solid3d(s, *h0, pm, &all)?;
+    Ok(json!({
+        "handle": if empty { Value::Null } else { json!(h0.hex()) },
+        "message": if empty { "The result is empty: the solids were erased." } else { "" }
+    }))
+}
+
 fn subtract(s: &mut Session, from: &[Handle], remove: &[Handle]) -> Result<Value> {
     let (a, b) = (regions(s, from)?, regions(s, remove)?);
+    if a.is_empty() {
+        let (sa, sb) = (solids3d(s, from)?, solids3d(s, remove)?);
+        if !sa.is_empty() {
+            return subtract_solids3d(s, &sa, &sb);
+        }
+        return Err(other("Select regions to subtract from."));
+    }
     let Some(((h0, first), rest)) = a.split_first() else { return Err(other("Select regions to subtract from.")) };
     let mut acc = first.clone();
     for (_, r) in rest {
@@ -211,7 +302,8 @@ impl Interactive for SubtractM {
 fn run_massprop(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     let rs = regions(s, &hs)?;
-    if rs.is_empty() {
+    let ss = solids3d(s, &hs)?;
+    if rs.is_empty() && ss.is_empty() {
         return Err(other("Select one or more regions."));
     }
     let mut check = SelfCheck::new();
@@ -223,7 +315,7 @@ fn run_massprop(s: &mut Session, p: &Value) -> Result<Value> {
     for h in &hs {
         check.found(1);
         match d.entity(*h).map(|e| &e.kind) {
-            Some(EntityKind::Region(_)) => check.analyzed(1),
+            Some(EntityKind::Region(_) | EntityKind::PolyfaceMesh(_)) => check.analyzed(1),
             Some(kind) => check.skip(kind.type_name(), "not a region", 1),
             None => check.skip("Missing", "no such object", 1),
         }
@@ -232,6 +324,7 @@ fn run_massprop(s: &mut Session, p: &Value) -> Result<Value> {
     // Moments of inertia are not lengths: a plain number in feet-and-inches units, as a volume is.
     let moment = |v: f64| super::fmt_volume(s, v);
     let mut out = Vec::new();
+    let mut out_solids = Vec::new();
     let mut lines = Vec::new();
     for (h, r) in &rs {
         let m = r.props();
@@ -276,5 +369,33 @@ fn run_massprop(s: &mut Session, p: &Value) -> Result<Value> {
             ang.cos(),
         ));
     }
-    Ok(json!({ "regions": out, "selfCheck": check.to_json(), "message": lines.join("\n") }))
+    for (h, pm) in &ss {
+        let mp = mesh_mass_properties(&polyface_to_mesh(pm));
+        out_solids.push(json!({
+            "handle": h.hex(),
+            "volume": mp.volume,
+            "surfaceArea": mp.surface_area,
+            "boundingBox": [[mp.min.x, mp.min.y, mp.min.z], [mp.max.x, mp.max.y, mp.max.z]],
+            "centroid": [mp.centroid.x, mp.centroid.y, mp.centroid.z],
+            "momentsOfInertia": mp.inertia,
+        }));
+        lines.push(format!(
+            "----------------   SOLIDS   ----------------\nVolume:                  {}\nSurface area:            {}\nBounding box:         X: {}  --  {}\n                      Y: {}  --  {}\n                      Z: {}  --  {}\nCentroid:             X: {}\n                      Y: {}\n                      Z: {}\nMoments of inertia:   X: {}\n                      Y: {}\n                      Z: {}",
+            moment(mp.volume),
+            super::fmt_area(s, mp.surface_area),
+            f(mp.min.x),
+            f(mp.max.x),
+            f(mp.min.y),
+            f(mp.max.y),
+            f(mp.min.z),
+            f(mp.max.z),
+            f(mp.centroid.x),
+            f(mp.centroid.y),
+            f(mp.centroid.z),
+            moment(mp.inertia[0]),
+            moment(mp.inertia[1]),
+            moment(mp.inertia[2]),
+        ));
+    }
+    Ok(json!({ "regions": out, "solids": out_solids, "selfCheck": check.to_json(), "message": lines.join("\n") }))
 }

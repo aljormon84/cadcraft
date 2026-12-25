@@ -1706,6 +1706,12 @@ pub fn pick(d: &Drawing, space: &Space, p: Vec2, aperture: f64) -> Option<Handle
 /// [`pick`] through a layout viewport: the objects on the layers in `frozen`, the layers frozen
 /// in that viewport, are not drawn there and are not picked.
 pub fn pick_in(d: &Drawing, space: &Space, frozen: &[String], p: Vec2, aperture: f64) -> Option<Handle> {
+    if *space == Space::Model {
+        let cam = cadcraft_geom::Camera3d::from_view_dir(d.header.view_dir(), d.header.target());
+        if !cam.is_plan_top() {
+            return crate::select3d::pick_in_3d(d, frozen, &cam, p, aperture);
+        }
+    }
     let ix = spatial::index(d, space);
     pick_with(d, space, &ix, frozen, p, aperture)
 }
@@ -1804,6 +1810,12 @@ pub fn pick_all(d: &Drawing, space: &Space, p: Vec2, aperture: f64) -> Vec<Handl
 
 /// [`pick_all`] through a layout viewport that freezes the layers in `frozen` ([`pick_in`]).
 pub fn pick_all_in(d: &Drawing, space: &Space, frozen: &[String], p: Vec2, aperture: f64) -> Vec<Handle> {
+    if *space == Space::Model {
+        let cam = cadcraft_geom::Camera3d::from_view_dir(d.header.view_dir(), d.header.target());
+        if !cam.is_plan_top() {
+            return crate::select3d::pick_all_in_3d(d, frozen, &cam, p, aperture);
+        }
+    }
     let ix = spatial::index(d, space);
     let probe = Bounds2::new(p, p).expand(aperture);
     let Some(cands) = candidates(d, space, &ix, &probe.expand(aperture), true, true) else { return Vec::new() };
@@ -1847,6 +1859,12 @@ pub fn select_window(d: &Drawing, space: &Space, bx: Bounds2, crossing: bool) ->
 /// [`select_window`] through a layout viewport: the objects on the layers in `frozen`, the layers
 /// frozen in that viewport, are not drawn there and are not selected.
 pub fn select_window_in(d: &Drawing, space: &Space, frozen: &[String], bx: Bounds2, crossing: bool) -> Vec<Handle> {
+    if *space == Space::Model {
+        let cam = cadcraft_geom::Camera3d::from_view_dir(d.header.view_dir(), d.header.target());
+        if !cam.is_plan_top() {
+            return crate::select3d::select_window_in_3d(d, frozen, &cam, bx, crossing);
+        }
+    }
     let ix = spatial::index(d, space);
     select_window_with(d, space, &ix, frozen, bx, crossing)
 }
@@ -2163,6 +2181,12 @@ pub(crate) fn select_turned_window_in(d: &Drawing, space: &Space, frozen: &[Stri
 
 /// [`select_polygon_in`]; with `turned_window`, by the rules of [`select_turned_window_in`].
 fn polygon_hits(d: &Drawing, space: &Space, frozen: &[String], poly: &[Vec2], crossing: bool, turned_window: bool) -> Vec<Handle> {
+    if *space == Space::Model {
+        let cam = cadcraft_geom::Camera3d::from_view_dir(d.header.view_dir(), d.header.target());
+        if !cam.is_plan_top() {
+            return crate::select3d::select_polygon_in_3d(d, frozen, &cam, poly, crossing);
+        }
+    }
     let (Some(first), true) = (poly.first(), poly.len() >= 3) else { return Vec::new() };
     let ix = spatial::index(d, space);
     let pb = Bounds2::from_points(poly.iter().copied());

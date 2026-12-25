@@ -152,11 +152,33 @@ pub(super) fn effective_point(app: &mut CadApp, raw: Vec2, xf: &Xf, ctx: &egui::
     let deferred = prompt.as_ref().is_some_and(|p| p.deferred);
     let corner = prompt.as_ref().is_some_and(|p| p.corner);
     app.canvas.snap = None;
+    app.canvas.snap3d = None;
     app.canvas.track = None;
     app.canvas.grid = None;
     if !wants_point || app.session.pending_window.is_some() {
         if !wants_point {
             app.session.tracking.clear();
+        }
+        return raw;
+    }
+    let cam = app.session.camera3d();
+    if app.session.space() == cadcraft_doc::Space::Model && !cam.is_plan_top() {
+        let ap = app.session.settings.aperture / xf.scale;
+        if let Some(hit3) = app.session.snap_3d(raw, ap) {
+            app.canvas.snap = Some(SnapHit {
+                point: hit3.projected,
+                mode: hit3.mode,
+                name: hit3.name,
+                viewport: None,
+                deferred: None,
+                source: None,
+            });
+            app.canvas.snap3d = Some(hit3.point3);
+            return hit3.point3.xy();
+        }
+        if let Some(p3) = app.session.unproject_to_ucs_plane(raw) {
+            app.canvas.snap3d = Some(p3);
+            return p3.xy();
         }
         return raw;
     }

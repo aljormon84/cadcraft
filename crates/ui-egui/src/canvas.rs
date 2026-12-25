@@ -167,6 +167,8 @@ pub struct CanvasState {
     pub xf: Option<Xf>,
     pub hover: Option<Handle>,
     pub snap: Option<SnapHit>,
+    /// Exact 3D world point resolved by 3D OSNAP or UCS-plane unprojection in non-Top views.
+    pub snap3d: Option<cadcraft_geom::Vec3>,
     /// Effective cursor point after snaps/ortho/polar.
     pub cursor: Option<Vec2>,
     /// The polar or object snap tracking path(s) the cursor is on.
@@ -1541,6 +1543,12 @@ fn pick_command_point(app: &mut CadApp, p: Vec2, raw: Vec2, shift: bool, frame: 
     }
     if let Some(text) = typed {
         return app.session.cmdline(&text);
+    }
+    if let Some(p3) = app.canvas.snap3d {
+        if p3.z.abs() > 1e-9 && app.session.current_prompt().is_some_and(|pr| pr.accept.text) {
+            return app.session.input(Input::Text(format!("*{:.9},{:.9},{:.9}", p3.x, p3.y, p3.z)));
+        }
+        return app.session.input(Input::Point(p3.xy()));
     }
     match app.canvas.snap {
         Some(hit) => app.session.input_snapped(hit),

@@ -207,7 +207,8 @@ fn modeling3d_primitives_extrude_revolve_and_surface_ops() {
     assert!(s.execute("interfere", &json!({})).unwrap().get("interferences").is_some());
 
     // Unsupported surface/solid commands explicitly report not available yet
-    for cmd in ["convtosolid", "convtosurface", "extractisolines", "sweep", "loft", "mesh", "revsurf", "tabsurf", "rulesurf", "edgesurf"] {
+    // (`convtosolid` is now implemented in Milestone 3 and covered in view3d_milestone2_3).
+    for cmd in ["convtosurface", "extractisolines", "sweep", "loft", "mesh", "revsurf", "tabsurf", "rulesurf", "edgesurf"] {
         let err = s.execute(cmd, &json!({})).unwrap_err().to_string();
         assert!(err.contains("not available yet"), "{cmd}: {err}");
     }

@@ -10,6 +10,7 @@
 pub mod bool2d;
 mod bounds;
 mod camera;
+pub mod csg3d;
 mod curve;
 mod fillet;
 mod intersect;

@@ -767,16 +767,38 @@ pub fn run_slice(s: &mut Session, p: &Value) -> Result<Value> {
     let mut sliced_handles = Vec::new();
     for h in targets {
         let Some(e) = s.doc()?.entity(h).cloned() else { continue };
-        if let EntityKind::Face3d(face) = &e.kind {
-            let ds = face.corners.map(|c| (c - p1).dot(normal));
-            let all_pos = ds.iter().all(|&d| d >= -1e-6);
-            let all_neg = ds.iter().all(|&d| d <= 1e-6);
+        match &e.kind {
+            EntityKind::Face3d(face) => {
+                let ds = face.corners.map(|c| (c - p1).dot(normal));
+                let all_pos = ds.iter().all(|&d| d >= -1e-6);
+                let all_neg = ds.iter().all(|&d| d <= 1e-6);
 
-            if all_neg && !keep_both {
-                s.doc_mut()?.remove_entity(h);
-            } else if all_pos || keep_both {
-                sliced_handles.push(h);
+                if all_neg && !keep_both {
+                    s.doc_mut()?.remove_entity(h);
+                } else if all_pos || keep_both {
+                    sliced_handles.push(h);
+                }
             }
+            EntityKind::PolyfaceMesh(pm) => {
+                let mesh = super::solid3d::polyface_to_mesh(pm);
+                let (pos, neg) = cadcraft_geom::csg3d::slice_mesh(&mesh, p1, normal, keep_both)
+                    .map_err(|_| bad("slice", "unable to slice 3D solid"))?;
+                let pos_pm = super::solid3d::mesh_to_polyface(&pos);
+                if pos_pm.faces.is_empty() {
+                    s.doc_mut()?.remove_entity(h);
+                } else {
+                    s.doc_mut()?.modify_entity(h, |ent| ent.kind = EntityKind::PolyfaceMesh(pos_pm))?;
+                    sliced_handles.push(h);
+                }
+                if let Some(neg_mesh) = neg {
+                    let neg_pm = super::solid3d::mesh_to_polyface(&neg_mesh);
+                    if !neg_pm.faces.is_empty() {
+                        let nh = s.add_entity(EntityKind::PolyfaceMesh(neg_pm))?;
+                        sliced_handles.push(nh);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -985,8 +1007,35 @@ impl Interactive for InterfereM {
 
 // ---------------- Convert to Solid / Surface ----------------
 
-pub fn run_convtosolid(_s: &mut Session, _p: &Value) -> Result<Value> {
-    Err(bad("convtosolid", "CONVTOSOLID is not available yet"))
+pub fn run_convtosolid(s: &mut Session, p: &Value) -> Result<Value> {
+    let targets = target_handles(s, p);
+    if targets.is_empty() {
+        return Err(bad("convtosolid", "no objects selected"));
+    }
+    let mut tris = Vec::new();
+    let mut converted = Vec::new();
+    for h in &targets {
+        let Some(e) = s.doc()?.entity(*h).cloned() else { continue };
+        if let Some(mesh) = super::solid3d::entity_to_mesh(&e)
+            && !mesh.tris.is_empty()
+        {
+            tris.extend(mesh.tris);
+            converted.push(*h);
+        }
+    }
+    if tris.is_empty() {
+        return Err(bad("convtosolid", "selected objects cannot be converted to a 3D solid"));
+    }
+    let mesh = cadcraft_geom::csg3d::Mesh3d { tris };
+    let props = cadcraft_geom::csg3d::mesh_mass_properties(&mesh);
+    let pm = super::solid3d::mesh_to_polyface(&mesh);
+    let face_count = pm.faces.len();
+    let nh = s.add_entity(EntityKind::PolyfaceMesh(pm))?;
+    for h in converted {
+        s.doc_mut()?.remove_entity(h);
+    }
+    s.echo(format!("Converted to 3D solid ({face_count} faces, volume {:.4}).", props.volume));
+    Ok(json!({ "handle": nh.hex(), "faces": face_count, "volume": props.volume }))
 }
 
 pub struct ConvToSolidM {

@@ -1,21 +1,25 @@
-# Visualización y Navegación 3D (Hito 1)
+# Visualización, Interacción y Modelado Sólido 3D (Hitos 1, 2 y 3)
 
 ## Propósito operativo y alcance
 
-Este módulo habilita la visualización ortográfica 3D real, el sombreado por estilos visuales y la navegación interactiva en espacio Modelo dentro de CADCraft (escritorio nativo con GPU/CPU, WebAssembly y exportación headless a PNG/SVG/PDF).
+Este conjunto de módulos habilita en CADCraft el flujo 3D completo de extremo a extremo:
+- **Hito 1 (Visualización y navegación 3D):** proyección ortográfica 3D, 10 estilos visuales (`VSCURRENT`), órbita interactiva, ViewCube 3D, grilla/ejes/ícono UCS 3D y exportación headless PNG/SVG/PDF.
+- **Hito 2 (Interacción 3D):** selección/picking 3D con orden de profundidad (la cara frontal gana sobre la trasera), selección por ventana/cruce/lazo proyectado 3D, referencias a objetos **OSNAP 3D** (`END`, `MID`, `CEN`, `NOD`, `NEA` con coordenada Z real) y dibujo directo proyectado sobre el plano XY del UCS actual.
+- **Hito 3 (Modelado sólido 3D):** conversión a sólidos cerrados (`CONVTOSOLID`), operaciones booleanas CSG exactas (`UNION`, `SUBTRACT`, `INTERSECT`), corte sólido por plano con tapa cerrada (`SLICE`), propiedades de masa 3D analíticas (`MASSPROP`: volumen, área superficial, centroide 3D, caja envolvente y momentos de inercia) y persistencia estándar en DXF/DWG vía `PolyfaceMesh`.
 
 ### Qué resuelve
 - Proyección ortográfica 3D de geometría del espacio Modelo (`3DFACE`, `POLYFACE MESH`, `SOLID`, `TRACE`, `LINE`, `3DPOLY`, `LWPOLYLINE`, `CIRCLE`, `ARC`, `ELLIPSE`, `HELIX`, `SPLINE`, `POINT`, `RAY`, `XLINE`, `LEADER`, `MLEADER`, `HATCH`, `REGION`, bloques `INSERT` y extrusión por propiedad `THICKNESS`).
 - Ocultación de líneas ocultas (`HIDE` / `Hidden`) y sombreado direccional/técnico para los 10 estilos visuales de `VSCURRENT`.
 - Navegación 3D en vivo mediante ratón (`Shift + botón central`), comandos interactivos (`3DORBIT`, `3DFORBIT`) y cubo de vistas interactivo **ViewCube**.
 - Encuadre automático 3D (`ZOOM Extents`) al cambiar a vistas predefinidas (Frontal, Derecha, Isométricas, etc.).
-- Grilla proyectada sobre el plano XY del UCS, ejes X/Y/Z en color e ícono UCS 3D con eje Z azul.
-- Etiqueta dinámica de ventana gráfica (`+  |  <Vista>  |  <Estilo visual>`).
+- Picking y selección por ventana/cruce/lazo en vistas 3D respetando la profundidad de caras en estilos sombreados/ocultos.
+- OSNAP 3D sobre aristas, vértices y centros con elevación Z real y desproyección automática del cursor sobre el plano XY del UCS activo al dibujar.
+- Operaciones sólidas 3D: `CONVTOSOLID`, `UNION`, `SUBTRACT`, `INTERSECT`, `SLICE` (con tapas cerradas y opción `keepBoth`) y `MASSPROP` 3D.
 
 ### Qué NO altera
-- **Flujo 2D clásico (vista en planta `Top` + estilo `2D Wireframe`):** mantiene exactamente el pipeline 2D original de cero sobrecosto, sin cambios de rendimiento ni de apariencia.
+- **Flujo 2D clásico (vista en planta `Top` + estilo `2D Wireframe`):** mantiene exactamente el pipeline 2D original de cero sobrecosto (R-tree 2D, OSNAP 2D y regiones 2D), sin cambios de rendimiento ni de apariencia.
 - **Espacio Papel (Layouts):** permanece en proyección 2D de lámina.
-- **Modelado sólido B-Rep y selección/OSNAP 3D completo:** las operaciones booleanas B-Rep y el picking/OSNAP sobre raycasting 3D corresponden a hitos posteriores (Hitos 2 y 3).
+- **Regiones 2D (`UNION`/`SUBTRACT`/`INTERSECT`/`MASSPROP` sobre `Region`):** conservan intacto el motor booleano 2D exacto de líneas y arcos.
 
 ---
 
@@ -62,6 +66,15 @@ cadcraft-cli run \
   --script $'BOX 0,0,0 10 10 15\nview.swiso\nvscurrent.shadededges\n' \
   --export caja3d.png
 ```
+
+### 5. Selección, OSNAP 3D y modelado sólido (Hitos 2 y 3)
+- **Selección 3D:** haz clic directamente sobre cualquier arista o cara visible en estilos sombreados/ocultos (la cara frontal tiene prioridad), o arrastra una ventana/cruce/lazo en vistas 3D.
+- **OSNAP 3D y dibujo sobre UCS:** al activar comandos de dibujo en vistas isométricas o personalizadas, el cursor se engancha a vértices (`END`), puntos medios (`MID`), centros (`CEN`), nodos (`NOD`) y puntos cercanos (`NEA`) conservando la coordenada Z real; en espacio libre, los clics se proyectan sobre el plano XY del UCS a la `ELEVATION` actual.
+- **Flujo de modelado booleano 3D:**
+  1. Crea primitivas (`BOX`, `CYLINDER`, `SPHERE`, etc.) o contornos cerrados con `THICKNESS`.
+  2. Convierte las caras en un sólido cerrado único con `CONVTOSOLID` (crea un `PolyfaceMesh` cerrado).
+  3. Combina sólidos con `UNION`, `SUBTRACT` o `INTERSECT`, o córtalos con tapa cerrada usando `SLICE` (`keepBoth: true` para conservar ambas mitades).
+  4. Consulta volumen, área superficial, centroide 3D y momentos de inercia con `MASSPROP`.
 
 ---
 
