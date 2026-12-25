@@ -16,12 +16,17 @@ use crate::theme::Tokens;
 
 /// Half-edge of the projected ViewCube in screen points (44×44 in plan Top view).
 const CUBE_HALF: f32 = 22.0;
+/// Inner face region half-extent in local face coordinates `[-1, 1]`; outside this band are
+/// clickable edges (12) and corners (8), giving all 26 standard ViewCube directions.
+const BEVEL: f64 = 0.56;
 
-/// Definition of one cube face in world coordinates.
+/// Definition of one cube face in world coordinates (`normal`, tangent `u` and `v`).
 struct CubeFaceSpec {
     label: &'static str,
     cmd: &'static str,
     normal: Vec3,
+    u: Vec3,
+    v: Vec3,
     corners: [Vec3; 4],
 }
 
@@ -30,47 +35,69 @@ const CUBE_FACES: &[CubeFaceSpec] = &[
         label: "TOP",
         cmd: "view.top",
         normal: Vec3::new(0.0, 0.0, 1.0),
+        u: Vec3::new(1.0, 0.0, 0.0),
+        v: Vec3::new(0.0, 1.0, 0.0),
         corners: [Vec3::new(-1.0, -1.0, 1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)],
     },
     CubeFaceSpec {
         label: "BOTTOM",
         cmd: "view.bottom",
         normal: Vec3::new(0.0, 0.0, -1.0),
+        u: Vec3::new(1.0, 0.0, 0.0),
+        v: Vec3::new(0.0, -1.0, 0.0),
         corners: [Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0)],
     },
     CubeFaceSpec {
         label: "FRONT",
         cmd: "view.front",
         normal: Vec3::new(0.0, -1.0, 0.0),
+        u: Vec3::new(1.0, 0.0, 0.0),
+        v: Vec3::new(0.0, 0.0, 1.0),
         corners: [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, -1.0, 1.0)],
     },
     CubeFaceSpec {
         label: "BACK",
         cmd: "view.back",
         normal: Vec3::new(0.0, 1.0, 0.0),
+        u: Vec3::new(-1.0, 0.0, 0.0),
+        v: Vec3::new(0.0, 0.0, 1.0),
         corners: [Vec3::new(1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, 1.0)],
     },
     CubeFaceSpec {
         label: "RIGHT",
         cmd: "view.right",
         normal: Vec3::new(1.0, 0.0, 0.0),
+        u: Vec3::new(0.0, 1.0, 0.0),
+        v: Vec3::new(0.0, 0.0, 1.0),
         corners: [Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 1.0)],
     },
     CubeFaceSpec {
         label: "LEFT",
         cmd: "view.left",
         normal: Vec3::new(-1.0, 0.0, 0.0),
+        u: Vec3::new(0.0, -1.0, 0.0),
+        v: Vec3::new(0.0, 0.0, 1.0),
         corners: [Vec3::new(-1.0, 1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)],
     },
 ];
 
-/// A visible cube face projected onto the ViewCube overlay.
+/// A clickable sub-region (face center, edge strip, or corner quad) projected onto screen.
+struct ProjectedPatch {
+    /// Integer view direction `[dx, dy, dz]` in `{-1, 0, 1}^3` identifying one of 26 hotspots.
+    key: [i8; 3],
+    pts: [Pos2; 4],
+}
+
+/// A visible cube face projected onto the ViewCube overlay, subdivided into 9 clickable patches
+/// (1 center face + 4 edge strips + 4 corner quads).
 struct ProjectedFace {
     label: &'static str,
     cmd: &'static str,
     depth: f64,
     normal: Vec3,
     pts: [Pos2; 4],
+    inner_pts: [Pos2; 4],
+    patches: Vec<ProjectedPatch>,
     center: Pos2,
 }
 
@@ -132,32 +159,43 @@ impl Part {
     }
 }
 
-/// Project visible cube faces sorted back-to-front.
+/// Project visible cube faces sorted back-to-front, with 3×3 face/edge/corner sub-patches.
 fn project_faces(center: Pos2, cam: &Camera3d) -> Vec<ProjectedFace> {
+    let proj = |p3: Vec3| {
+        let uv = cam.project_vec(p3);
+        center + vec2(uv.x as f32 * CUBE_HALF, -(uv.y as f32) * CUBE_HALF)
+    };
+    let bands: [(i8, f64, f64); 3] = [(-1, -1.0, -BEVEL), (0, -BEVEL, BEVEL), (1, BEVEL, 1.0)];
     let mut out = Vec::with_capacity(6);
     for spec in CUBE_FACES {
         let facing = spec.normal.dot(cam.view_dir);
         if facing <= 0.04 {
             continue;
         }
-        let mut pts = [Pos2::ZERO; 4];
-        let mut cx = 0.0f32;
-        let mut cy = 0.0f32;
-        for (i, &c) in spec.corners.iter().enumerate() {
-            let uv = cam.project_vec(c);
-            let p = center + vec2(uv.x as f32 * CUBE_HALF, -(uv.y as f32) * CUBE_HALF);
-            pts[i] = p;
-            cx += p.x;
-            cy += p.y;
+        let pts = spec.corners.map(proj);
+        let inner_pts = [
+            proj(spec.normal - spec.u * BEVEL - spec.v * BEVEL),
+            proj(spec.normal + spec.u * BEVEL - spec.v * BEVEL),
+            proj(spec.normal + spec.u * BEVEL + spec.v * BEVEL),
+            proj(spec.normal - spec.u * BEVEL + spec.v * BEVEL),
+        ];
+        let mut patches = Vec::with_capacity(9);
+        for &(su, u0, u1) in &bands {
+            for &(sv, v0, v1) in &bands {
+                let dir = spec.normal + spec.u * f64::from(su) + spec.v * f64::from(sv);
+                let key = [dir.x.round() as i8, dir.y.round() as i8, dir.z.round() as i8];
+                let q = [
+                    proj(spec.normal + spec.u * u0 + spec.v * v0),
+                    proj(spec.normal + spec.u * u1 + spec.v * v0),
+                    proj(spec.normal + spec.u * u1 + spec.v * v1),
+                    proj(spec.normal + spec.u * u0 + spec.v * v1),
+                ];
+                patches.push(ProjectedPatch { key, pts: q });
+            }
         }
-        out.push(ProjectedFace {
-            label: spec.label,
-            cmd: spec.cmd,
-            depth: facing,
-            normal: spec.normal,
-            pts,
-            center: pos2(cx * 0.25, cy * 0.25),
-        });
+        let cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25;
+        let cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25;
+        out.push(ProjectedFace { label: spec.label, cmd: spec.cmd, depth: facing, normal: spec.normal, pts, inner_pts, patches, center: pos2(cx, cy) });
     }
     out.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     out
@@ -180,9 +218,85 @@ fn quad_contains(pts: &[Pos2; 4], p: Pos2) -> bool {
     pos_sign == 0 || neg_sign == 0
 }
 
-/// Index of the frontmost projected cube face containing `p`.
-fn cube_face_at(faces: &[ProjectedFace], p: Pos2) -> Option<usize> {
-    faces.iter().enumerate().rev().find(|(_, f)| quad_contains(&f.pts, p)).map(|(i, _)| i)
+/// Frontmost ViewCube hotspot key `[dx, dy, dz]` containing `p` (face, edge, or corner).
+fn hotspot_at(faces: &[ProjectedFace], p: Pos2) -> Option<[i8; 3]> {
+    for face in faces.iter().rev() {
+        if !quad_contains(&face.pts, p) {
+            continue;
+        }
+        if let Some(patch) = face.patches.iter().find(|q| quad_contains(&q.pts, p)) {
+            return Some(patch.key);
+        }
+        let n = face.normal;
+        return Some([n.x.round() as i8, n.y.round() as i8, n.z.round() as i8]);
+    }
+    None
+}
+
+/// Human-readable tooltip name for any of the 26 ViewCube hotspots.
+fn hotspot_label(key: [i8; 3]) -> String {
+    let [x, y, z] = key;
+    match key {
+        [0, 0, 1] => "Top".into(),
+        [0, 0, -1] => "Bottom".into(),
+        [0, -1, 0] => "Front".into(),
+        [0, 1, 0] => "Back".into(),
+        [1, 0, 0] => "Right".into(),
+        [-1, 0, 0] => "Left".into(),
+        [-1, -1, 1] => "SW Isometric".into(),
+        [1, -1, 1] => "SE Isometric".into(),
+        [1, 1, 1] => "NE Isometric".into(),
+        [-1, 1, 1] => "NW Isometric".into(),
+        _ => {
+            let mut parts = Vec::with_capacity(3);
+            if z > 0 {
+                parts.push("Top");
+            } else if z < 0 {
+                parts.push("Bottom");
+            }
+            if y < 0 {
+                parts.push("Front");
+            } else if y > 0 {
+                parts.push("Back");
+            }
+            if x > 0 {
+                parts.push("Right");
+            } else if x < 0 {
+                parts.push("Left");
+            }
+            parts.join("-")
+        }
+    }
+}
+
+/// Execute the view change for a clicked ViewCube hotspot (face, edge, or corner).
+fn apply_hotspot(app: &mut CadApp, cam: &Camera3d, key: [i8; 3]) {
+    let preset = match key {
+        [0, 0, 1] => Some("view.top"),
+        [0, 0, -1] => Some("view.bottom"),
+        [0, -1, 0] => Some("view.front"),
+        [0, 1, 0] => Some("view.back"),
+        [1, 0, 0] => Some("view.right"),
+        [-1, 0, 0] => Some("view.left"),
+        [-1, -1, 1] => Some("view.swiso"),
+        [1, -1, 1] => Some("view.seiso"),
+        [1, 1, 1] => Some("view.neiso"),
+        [-1, 1, 1] => Some("view.nwiso"),
+        _ => None,
+    };
+    if let Some(cmd) = preset {
+        if cam.is_plan_top() && cmd == "view.top" {
+            let _ = app.run("zoom.extents", json!({}));
+        } else {
+            let _ = app.run(cmd, json!({}));
+        }
+        return;
+    }
+    let dir = [f64::from(key[0]), f64::from(key[1]), f64::from(key[2])];
+    let _ = app.run("vpoint", json!({ "direction": dir }));
+    if app.session.doc().is_ok_and(|d| !d.model.is_empty()) {
+        let _ = app.run("zoom.extents", json!({}));
+    }
 }
 
 /// Paint the compass ring with N/S/E/W letters aligned to the camera azimuth.
@@ -208,41 +322,67 @@ fn paint_compass(p: &egui::Painter, l: &Layout, cam: &Camera3d, ring_hot: bool) 
     }
 }
 
-/// Paint the projected 3D cube faces with shading, hover highlight and face labels.
-fn paint_cube(p: &egui::Painter, cam: &Camera3d, faces: &[ProjectedFace], hovered_face: Option<usize>) {
+/// Paint the projected 3D cube faces, subtle edge/corner bevel guides, unified hover highlights
+/// across shared edges/corners, and face labels.
+fn paint_cube(p: &egui::Painter, cam: &Camera3d, faces: &[ProjectedFace], hovered_key: Option<[i8; 3]>) {
+    let t = Tokens::get();
     let light = (cam.view_dir * 0.72 + cam.up * 0.45 - cam.right * 0.30).normalized();
-    let edge_stroke = Stroke::new(1.0, Color32::from_rgb(0x58, 0x5d, 0x64));
-    for (idx, face) in faces.iter().enumerate() {
-        let hot = hovered_face == Some(idx);
+    let edge_stroke = Stroke::new(1.0, Color32::from_rgb(0x4e, 0x53, 0x5b));
+    let bevel_stroke = Stroke::new(0.75, Color32::from_rgba_unmultiplied(0x46, 0x4b, 0x54, 110));
+    let hot_fill = t.accent.gamma_multiply(0.82);
+    let hot_stroke = Stroke::new(1.2, t.accent);
+
+    for face in faces {
+        let face_key = [face.normal.x.round() as i8, face.normal.y.round() as i8, face.normal.z.round() as i8];
+        let face_hot = hovered_key == Some(face_key);
         let fill = if cam.is_plan_top() && face.cmd == "view.top" {
-            if hot { Color32::from_rgb(0xb8, 0xbc, 0xc2) } else { Color32::from_rgb(0x9a, 0x9e, 0xa4) }
+            if face_hot { Color32::from_rgb(0xb8, 0xbc, 0xc2) } else { Color32::from_rgb(0x9a, 0x9e, 0xa4) }
         } else {
             let shade = 0.68 + 0.32 * face.normal.dot(light).max(0.0);
-            let boost = if hot { 28.0 } else { 0.0 };
+            let boost = if face_hot { 26.0 } else { 0.0 };
             let v = |base: f64| (base * shade + boost).clamp(0.0, 255.0).round() as u8;
             Color32::from_rgb(v(164.0), v(169.0), v(176.0))
         };
         p.add(Shape::convex_polygon(face.pts.to_vec(), fill, edge_stroke));
+
+        // Subtle bevel guides show clickable edges and corners on every visible face.
+        if face.depth > 0.20 {
+            p.add(Shape::closed_line(face.inner_pts.to_vec(), bevel_stroke));
+            for i in 0..4 {
+                p.line_segment([face.pts[i], face.inner_pts[i]], bevel_stroke);
+            }
+        }
+
+        // Highlight any hovered edge, corner, or face sub-patch (shared keys light up together).
+        if let Some(hk) = hovered_key {
+            let is_edge_or_corner = hk.iter().map(|v| v.abs()).sum::<i8>() >= 2;
+            for patch in &face.patches {
+                if patch.key == hk && is_edge_or_corner {
+                    p.add(Shape::convex_polygon(patch.pts.to_vec(), hot_fill, hot_stroke));
+                }
+            }
+        }
+
         if face.depth > 0.25 {
             let font_px = if face.label.len() > 4 { 10.0 } else { 12.0 };
             let text = if face.cmd == "view.top" { crate::tl!("TOP") } else { face.label };
-            p.text(face.center, egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(font_px), Color32::from_rgb(0x3a, 0x3e, 0x44));
+            p.text(face.center, egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(font_px), Color32::from_rgb(0x36, 0x3a, 0x40));
         }
     }
 }
 
-/// Paint the ViewCube's ring, compass letters, 3D cube faces and Home button, and handle input.
-/// The canvas paints the WCS pill itself; this handles all cube and WCS menu interactions.
+/// Paint the ViewCube's ring, compass letters, 3D cube faces/edges/corners and Home button, and
+/// handle input. The canvas paints the WCS pill itself; this handles all cube and WCS menu actions.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, l: &Layout) {
     let cam = app.session.camera3d();
     let faces = project_faces(l.center, &cam);
     let resp = ui.interact(l.bounds, ui.scope_id().with("viewcube"), Sense::click_and_drag());
     let hover_pos = resp.hover_pos();
-    let hovered_face = hover_pos.and_then(|p| (!l.home.contains(p)).then(|| cube_face_at(&faces, p)).flatten());
+    let hovered_key = hover_pos.and_then(|p| (!l.home.contains(p)).then(|| hotspot_at(&faces, p)).flatten());
     let part = hover_pos.and_then(|p| {
         if l.home.contains(p) {
             Some(Part::Home)
-        } else if hovered_face.is_some() {
+        } else if hovered_key.is_some() {
             Some(Part::Face)
         } else {
             l.part_at(p)
@@ -251,12 +391,15 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, l: &Layout) {
 
     let p = ui.painter_at(l.bounds.union(l.pill));
     paint_compass(&p, l, &cam, part == Some(Part::Ring));
-    paint_cube(&p, &cam, &faces, hovered_face);
+    paint_cube(&p, &cam, &faces, hovered_key);
     paint_home(&p, l.home, part == Some(Part::Home));
 
-    let resp = match part {
-        Some(part) => resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(part.tip()),
-        None => resp,
+    let resp = match (part, hovered_key) {
+        (Some(Part::Face), Some(key)) => {
+            resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(format!("ViewCube: {} (drag to orbit)", hotspot_label(key)))
+        }
+        (Some(part), _) => resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(part.tip()),
+        (None, _) => resp,
     };
     handle_input(app, ui, l, &cam, &faces, &resp);
 
@@ -285,13 +428,8 @@ fn handle_input(app: &mut CadApp, ui: &egui::Ui, l: &Layout, cam: &Camera3d, fac
                 let _ = app.run("view.top", json!({}));
             }
             let _ = app.run("zoom.extents", json!({}));
-        } else if let Some(idx) = cube_face_at(faces, pos) {
-            let cmd = faces[idx].cmd;
-            if cam.is_plan_top() && cmd == "view.top" {
-                let _ = app.run("zoom.extents", json!({}));
-            } else {
-                let _ = app.run(cmd, json!({}));
-            }
+        } else if let Some(key) = hotspot_at(faces, pos) {
+            apply_hotspot(app, cam, key);
         } else if l.part_at(pos) == Some(Part::Ring) {
             let el_step = if cam.is_plan_top() { -0.55 } else { 0.0 };
             app.session.orbit_quiet(std::f64::consts::FRAC_PI_4, el_step);
@@ -670,6 +808,25 @@ mod tests {
         frame(&mut app, &ctx, vec![egui::Event::PointerMoved(l.center + vec2(25.0, -15.0))]);
         frame(&mut app, &ctx, vec![egui::Event::PointerButton { pos: l.center + vec2(25.0, -15.0), button: egui::PointerButton::Primary, pressed: false, modifiers: m }]);
         assert!((app.session.camera3d().view_dir - before).len() > 0.05, "dragging cube orbits 3D camera");
+    }
+
+    #[test]
+    fn viewcube_corner_and_edge_clicks_switch_to_isometric_and_oblique_views() {
+        let (mut app, ctx) = app_and_ctx();
+        let l = Layout::new(canvas(&app));
+
+        // Bottom-left corner of the TOP face switches to SW Isometric.
+        click(&mut app, &ctx, l.center + vec2(-18.0, 18.0), egui::PointerButton::Primary);
+        assert_eq!(Camera3d::view_label(app.session.camera3d().view_dir), "SW Isometric");
+        assert!(app.session.pending_window.is_none());
+
+        // Return to Top, then click bottom edge (Top-Front oblique 45° view).
+        click(&mut app, &ctx, l.home.center(), egui::PointerButton::Primary);
+        assert!(app.session.camera3d().is_plan_top());
+        click(&mut app, &ctx, l.center + vec2(0.0, 18.0), egui::PointerButton::Primary);
+        let dir = app.session.camera3d().view_dir;
+        let expected = Vec3::new(0.0, -1.0, 1.0).normalized();
+        assert!(dir.near(expected, 1e-4), "Top-Front edge should set VIEWDIR to {expected:?}, got {dir:?}");
     }
 
     #[test]

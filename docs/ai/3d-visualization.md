@@ -62,7 +62,7 @@ flowchart TD
 | L5 | `crates/ui-egui/src/canvas/cursor.rs` | `effective_point` 3D branch: resolves `Session::snap_3d` (with screen-projected OSNAP marker) or `Session::unproject_to_ucs_plane` in non-Top Model views |
 | L5 | `crates/ui-egui/src/canvas/grid.rs` | `draw_grid_3d` (projected UCS XY ground grid + infinite clipped 3D X/Y/Z axes) |
 | L5 | `crates/ui-egui/src/canvas/widgets.rs` | Dynamic `viewport_label(app, p, rect)` and 3D colored `draw_ucs_icon` with blue Z arm (`#4c8bf5`) |
-| L5 | `crates/ui-egui/src/viewcube.rs` | 3D projected ViewCube (`project_faces`, `paint_cube`, `paint_compass`, `handle_input` click/drag/context-menu), `IconPlace::z` 3D projection + unit tests |
+| L5 | `crates/ui-egui/src/viewcube.rs` | 3D projected ViewCube with 26 interactive hotspots (6 faces, 12 edges, 8 corners via `BEVEL=0.56` sub-patches + unified hover highlight, `apply_hotspot`, drag-orbit, rotating compass, context menu), `IconPlace::z` 3D projection + 10 unit tests |
 
 ---
 

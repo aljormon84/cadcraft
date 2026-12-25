@@ -30,7 +30,7 @@ Este conjunto de módulos habilita en CADCraft el flujo 3D completo de extremo a
 - **Desde la línea de comandos o menú:** ejecuta `3DORBIT` (alias `3DO`, `ORBIT`) o `3DFORBIT` y arrastra con el botón izquierdo en el lienzo. Pulsa `Esc` o `Enter` para salir.
 - **Desde el ViewCube:**
   - **Arrastrar** sobre el cubo o el anillo de brújula rota la vista 3D en vivo.
-  - **Clic en una cara** (`TOP`, `FRONT`, `BACK`, `LEFT`, `RIGHT`, `BOTTOM`) cambia a esa vista ortogonal y encuadra el modelo si contiene entidades.
+  - **Clic en una cara, arista o esquina (26 zonas):** las 6 caras (`TOP`, `FRONT`, `BACK`, `LEFT`, `RIGHT`, `BOTTOM`), las 12 aristas oblicuas a 45° (ej. `Top-Front`, `Front-Right`) y las 8 esquinas isométricas (`SW`, `SE`, `NE`, `NW` superiores e inferiores) se iluminan al pasar el ratón y cambian la vista al hacer clic encuadrando el modelo.
   - **Clic en el anillo de brújula** gira la vista en pasos de 45° (y sale automáticamente de planta hacia una inclinación 3D).
   - **Clic en el ícono Home (casa)** regresa a vista `Top` y ejecuta `ZOOM Extents`.
   - **Clic derecho en el ViewCube** abre el menú rápido con todas las vistas ortogonales e isométricas (`SW`, `SE`, `NE`, `NW`).
