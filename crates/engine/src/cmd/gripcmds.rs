@@ -1,6 +1,6 @@
 //! `grip.*` commands: the undoable, scriptable form of grip editing (see `crate::grips`).
 
-use cadcraft_doc::{Drawing, Entity, EntityKind, Handle};
+use cadcraft_doc::{ArrayKind, ArrayParams, Drawing, Entity, EntityKind, Handle, PathArray, PolarArray, RectArray};
 use cadcraft_geom::{Mat3, Vec2, Vec3};
 use serde_json::{Value, json};
 
@@ -36,6 +36,143 @@ fn index_param(cmd: &str, p: &Value) -> Result<usize> {
     usize::try_from(i).map_err(|_| bad(cmd, "index out of range"))
 }
 
+fn move_insert_grip(s: &mut Session, h: Handle, to: Vec2) -> Result<()> {
+    s.doc_mut()?.modify_entity(h, |e| {
+        if let EntityKind::Insert(ins) = &mut e.kind {
+            ins.insert = to.to3(ins.insert.z);
+        }
+    })?;
+    Ok(())
+}
+
+fn stretch_rect_array_grip(r: &mut RectArray, base: Vec2, i: usize, to: Vec2) -> Result<()> {
+    let ux = Vec2::from_angle(r.axis_angle);
+    let uy = ux.perp();
+    let v = to - base;
+    match i {
+        1 => {
+            let sp = v.dot(ux);
+            if sp.abs() > 1e-6 {
+                r.col_spacing = sp;
+            }
+        }
+        2 => {
+            let sp = v.dot(uy);
+            if sp.abs() > 1e-6 {
+                r.row_spacing = sp;
+            }
+        }
+        3 => {
+            if r.col_spacing.abs() > 1e-6 {
+                let c = (v.dot(ux) / r.col_spacing).round() as i64 + 1;
+                r.cols = u32::try_from(c.max(1)).unwrap_or(1);
+            }
+        }
+        4 => {
+            if r.row_spacing.abs() > 1e-6 {
+                let rows = (v.dot(uy) / r.row_spacing).round() as i64 + 1;
+                r.rows = u32::try_from(rows.max(1)).unwrap_or(1);
+            }
+        }
+        5 => {
+            if r.col_spacing.abs() > 1e-6 {
+                let c = (v.dot(ux) / r.col_spacing).round() as i64 + 1;
+                r.cols = u32::try_from(c.max(1)).unwrap_or(1);
+            }
+            if r.row_spacing.abs() > 1e-6 {
+                let rows = (v.dot(uy) / r.row_spacing).round() as i64 + 1;
+                r.rows = u32::try_from(rows.max(1)).unwrap_or(1);
+            }
+        }
+        _ => return Err(bad("grip.stretch", "invalid grip index for rect array")),
+    }
+    Ok(())
+}
+
+fn stretch_polar_array_grip(k: &mut PolarArray, base: Vec2, i: usize, to: Vec2) -> Result<()> {
+    let angle_diff = |center: Vec2, to: Vec2| {
+        let mut diff = ((to - (base + center)).angle() - (-center).angle()).to_degrees();
+        while diff <= 0.0 {
+            diff += 360.0;
+        }
+        diff
+    };
+    match i {
+        0 => k.center = to - base,
+        2 => {
+            let diff = angle_diff(k.center, to);
+            if diff > 1e-3 && k.fill.abs() > 1e-3 {
+                k.items = ((k.fill.abs() / diff).round() as u32).max(2);
+            }
+        }
+        3 => {
+            let diff = angle_diff(k.center, to);
+            if (diff - 360.0).abs() < 1.0 {
+                k.fill = 360.0;
+            } else if diff.abs() > 1e-3 {
+                k.fill = diff;
+            }
+        }
+        4 => {
+            if k.rows > 1 {
+                let out_dir = (-k.center).normalized();
+                let d = if out_dir == Vec2::ZERO { Vec2::X } else { out_dir };
+                let sp = (to - base).dot(d) / f64::from(k.rows - 1);
+                if sp > 1e-4 {
+                    k.row_spacing = sp;
+                }
+            }
+        }
+        _ => return Err(bad("grip.stretch", "invalid grip index for polar array")),
+    }
+    Ok(())
+}
+
+fn stretch_path_array_grip(pa: &mut PathArray, base: Vec2, i: usize, to: Vec2) -> Result<()> {
+    match i {
+        1 => {
+            let d = cadcraft_geom::segments_length_of(&pa.path, to - base);
+            if d > 1e-4 {
+                pa.spacing = d;
+            }
+        }
+        2 => {
+            let d = cadcraft_geom::segments_length_of(&pa.path, to - base);
+            if pa.spacing > 1e-4 {
+                let count = (d / pa.spacing).round() as i64 + 1;
+                pa.items = u32::try_from(count.max(1)).unwrap_or(1);
+            }
+        }
+        3 => {
+            if pa.rows > 1 {
+                let sp = (to - base).y / f64::from(pa.rows - 1);
+                if sp > 1e-4 {
+                    pa.row_spacing = sp;
+                }
+            }
+        }
+        _ => return Err(bad("grip.stretch", "invalid grip index for path array")),
+    }
+    Ok(())
+}
+
+fn stretch_array_grip(s: &mut Session, h: Handle, mut p: ArrayParams, i: usize, to: Vec2) -> Result<()> {
+    let e = curves::entity(s, h)?;
+    let EntityKind::Insert(ins) = &e.kind else {
+        return Err(bad("grip.stretch", "not an insert"));
+    };
+    let base = ins.insert.xy();
+    match &mut p.kind {
+        ArrayKind::Rect(_) if i == 0 => return move_insert_grip(s, h, to),
+        ArrayKind::Polar(_) if i == 1 => return move_insert_grip(s, h, to),
+        ArrayKind::Path(_) if i == 0 => return move_insert_grip(s, h, to),
+        ArrayKind::Rect(r) => stretch_rect_array_grip(r, base, i, to)?,
+        ArrayKind::Polar(k) => stretch_polar_array_grip(k, base, i, to)?,
+        ArrayKind::Path(pa) => stretch_path_array_grip(pa, base, i, to)?,
+    }
+    super::array::edit::rebuild(s, h, p, None)
+}
+
 fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
     let h = curves::handle_param(p, "handle")
         .or_else(|| targets(s, p).ok().and_then(|t| t.first().copied()))
@@ -46,6 +183,10 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
         return Err(EngineError::Other("The object is on a locked layer.".into()));
     }
     let e = curves::entity(s, h)?;
+    if let Some(a) = s.doc()?.array_params(&e) {
+        stretch_array_grip(s, h, a, i, to)?;
+        return Ok(json!({ "handle": h.hex(), "handles": [h.hex()] }));
+    }
     let view = s.anno_view();
     let doc = s.doc()?;
     let ne = stretch_shown(doc, &e, i, to, view).ok_or_else(|| bad(cmd, "no such grip, or the result would be degenerate"))?;

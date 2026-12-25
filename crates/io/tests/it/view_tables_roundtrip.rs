@@ -1661,6 +1661,7 @@ fn renamed_array_source_is_remapped_in_array_xdata() {
         levels: 1,
         level_spacing: 0.0,
         replaced: vec![cadcraft_doc::ReplacedItem { i: 0, j: 0, level: 0, block: "B".into() }],
+        erased: Vec::new(),
         editing: None,
     });
     array_block.entities.push(cadcraft_doc::Entity::new(

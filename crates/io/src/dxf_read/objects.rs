@@ -447,6 +447,9 @@ impl<'a> Objects<'a> {
             }
         }
         d.layer_states = states;
+        if let Some(hidden) = self.xrecord_text(crate::dxf_ext::ISOLATION_KEY).and_then(|t| crate::dxf_ext::parse_isolation(&t)) {
+            d.hidden_objects = hidden;
+        }
         // The drawing's plot style tables.
         if let Some(tables) = crate::dxf_ext::read_plot_style_records(|key| self.xrecord_text(key)) {
             d.plot_style_tables = tables;

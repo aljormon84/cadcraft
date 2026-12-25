@@ -79,7 +79,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(SelOp::new(SelKind::Flatten)))),
         CommandSpec::new("arraypath", "Path Array", run_arraypath)
             .menu(&["Modify", "Array", "Path Array"])
-            .params("{handles?, path (handle), count? (default 6) | spacing?, align?: bool (default true)}")
+            .params(
+                "{handles?, path (handle), count? (default 6) | spacing?, align?: bool (default true), rows?, rowSpacing?, rowElevation?, levels?, levelSpacing?, base? ([x, y]), associative?: bool} → {handles} | {handle, created, associative: true}",
+            )
             .interactive(|_| Ok(Box::new(PathArrayM::default()))),
         CommandSpec::new("textedit", "Edit Text...", run_textedit)
             .menu(&["Modify", "Object", "Edit Text..."])

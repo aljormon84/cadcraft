@@ -2249,6 +2249,28 @@ pub enum SelectKind {
     Box,
     /// `G`: the objects of a group, by name.
     Group,
+    /// `CL`: the objects of an entity class (DXF type), by name.
+    Class,
+}
+
+/// The selectable objects in `space` whose entity class / DXF type matches `name` (e.g. "LINE",
+/// "CIRCLE", "LWPOLYLINE", "POLYLINE").
+pub fn select_class_in(d: &Drawing, space: &Space, frozen: &[String], name: &str) -> Option<Vec<Handle>> {
+    let target = name.trim().to_ascii_uppercase();
+    if target.is_empty() {
+        return None;
+    }
+    let store = d.space(space)?;
+    let hs: Vec<Handle> = store
+        .iter()
+        .filter(|e| {
+            selectable(d, space, e, frozen)
+                && (e.kind.dxf_name().eq_ignore_ascii_case(&target)
+                    || matches!(&e.kind, EntityKind::LwPolyline(_) | EntityKind::Polyline3d(_) if target == "POLYLINE"))
+        })
+        .map(|e| e.handle)
+        .collect();
+    if hs.is_empty() { None } else { Some(hs) }
 }
 
 /// Most points a fence or polygon collects (typed input is hostile).
@@ -2272,6 +2294,7 @@ impl SelectMode {
             "cp" | "cpolygon" => SelectKind::CPolygon,
             "box" => SelectKind::Box,
             "g" | "group" => SelectKind::Group,
+            "cl" | "class" => SelectKind::Class,
             _ => return None,
         };
         Some(SelectMode { kind, pts: Vec::new() })
@@ -2284,6 +2307,7 @@ impl SelectMode {
         let last = self.pts.last().copied();
         let (first, next) = match self.kind {
             SelectKind::Group => return Prompt::new("Enter group name", Accept::TEXT),
+            SelectKind::Class => return Prompt::new("Enter class name", Accept::TEXT),
             SelectKind::Window | SelectKind::Crossing | SelectKind::Box => ("Specify first corner", "Specify opposite corner"),
             SelectKind::Fence => ("Specify first fence point", "Specify next fence point"),
             SelectKind::WPolygon | SelectKind::CPolygon => ("Specify first polygon point", "Specify endpoint of line"),

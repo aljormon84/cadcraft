@@ -1,4 +1,5 @@
 use super::{Bounds2, Drawing, Entity, Handle, Input, PendingWindow, Result, Session, Space, Vec2, cmd, select};
+use crate::PendingLasso;
 
 impl Session {
     // ---------------- picking without a command ----------------
@@ -17,8 +18,75 @@ impl Session {
         if !self.settings.pickdrag || !corner.is_finite() || (during_command && !self.current_prompt().is_some_and(|p| p.accept.select)) {
             return false;
         }
+        self.pending_lasso = None;
         self.pending_window = Some(PendingWindow { corner, during_command });
         true
+    }
+
+    /// Open a freehand polygonal lasso selection at `start`.
+    pub fn begin_lasso(&mut self, start: Vec2) -> bool {
+        self.lisp_settle_answer();
+        let during_command = self.running.is_some();
+        self.idle_press_state = None;
+        if !start.is_finite() || (during_command && !self.current_prompt().is_some_and(|p| p.accept.select)) {
+            return false;
+        }
+        self.pending_window = None;
+        self.pending_lasso = Some(PendingLasso { pts: vec![start], during_command });
+        true
+    }
+
+    /// Append a point to the pending lasso selection if it is distinct from the last point.
+    pub fn push_lasso(&mut self, p: Vec2) {
+        if !p.is_finite() {
+            return;
+        }
+        if let Some(pl) = &mut self.pending_lasso {
+            if pl.pts.len() >= select::MAX_MODE_POINTS {
+                return;
+            }
+            if let Some(last) = pl.pts.last()
+                && (p.x - last.x).hypot(p.y - last.y) < 1e-5
+            {
+                return;
+            }
+            pl.pts.push(p);
+        }
+    }
+
+    fn lasso_hits(&self, pl: &PendingLasso) -> Result<Vec<Handle>> {
+        let (space, frozen) = (self.space(), self.viewport_frozen());
+        let crossing = pl.is_crossing();
+        Ok(if pl.pts.len() >= 3 {
+            select::select_polygon_in(self.doc()?, &space, frozen, &pl.pts, crossing)
+        } else if let (Some(a), Some(b)) = (pl.pts.first(), pl.pts.last()) {
+            select::select_window_in(self.doc()?, &space, frozen, Bounds2::new(*a, *b), crossing)
+        } else {
+            Vec::new()
+        })
+    }
+
+    /// Finish a lasso selection during an active command prompt, returning selected handles.
+    pub fn finish_command_lasso(&mut self) -> Result<Option<Vec<Handle>>> {
+        let Some(pl) = self.pending_lasso.take() else { return Ok(None) };
+        let hs = self.lasso_hits(&pl)?;
+        Ok(Some(cmd::groups::expand(self, hs)))
+    }
+
+    /// Finish a lasso selection while idle, updating the session selection.
+    pub fn idle_lasso(&mut self, shift: bool) -> Result<()> {
+        let Some(pl) = self.pending_lasso.take() else { return Ok(()) };
+        let pickadd = self.settings.pickadd;
+        let hs = self.lasso_hits(&pl)?;
+        let hs = cmd::groups::expand(self, hs);
+        let mut sel = if pickadd || shift { self.stored_selection() } else { Vec::new() };
+        if shift && pickadd {
+            sel.retain(|h| !hs.contains(h));
+        } else {
+            sel.extend(hs);
+        }
+        self.set_selection(sel);
+        Ok(())
     }
 
     /// Whether a selection window from `corner` to `p` is a crossing window: it was dragged

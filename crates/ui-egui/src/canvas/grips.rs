@@ -129,27 +129,64 @@ pub(super) fn grip_options(app: &CadApp, (h, i): (Handle, usize)) -> Vec<cadcraf
 
 /// The menu of a multifunctional grip: Stretch and its options. A choice makes the grip hot and
 /// runs the option at the grip prompt, as typing its keyword would.
-pub(super) fn grip_menu(app: &mut CadApp, resp: &egui::Response) {
+pub(super) fn grip_menu(app: &mut CadApp, resp: &egui::Response, ctx: &egui::Context, xf: &Xf) {
     let Some(g) = app.canvas.grip_menu else { return };
     let options = grip_options(app, g);
+    if options.is_empty() {
+        app.canvas.grip_menu = None;
+        app.canvas.grip_menu_hover = false;
+        return;
+    }
     let mut chosen: Option<Option<cadcraft_engine::grips::GripAction>> = None;
-    let open = crate::context_menu::popup(resp)
-        .show(|ui| {
-            let vertex = options.contains(&cadcraft_engine::grips::GripAction::RemoveVertex);
-            if ui.button(crate::i18n::t(if vertex { "Stretch Vertex" } else { "Stretch" })).clicked() {
-                chosen = Some(None);
-                ui.close();
-            }
-            for a in &options {
-                if ui.button(crate::i18n::t(a.label())).clicked() {
-                    chosen = Some(Some(*a));
+    let vertex = options.contains(&cadcraft_engine::grips::GripAction::RemoveVertex);
+    if app.canvas.grip_menu_hover {
+        let grip_pos = app.session.state().ok().and_then(|st| {
+            st.doc.entity(g.0).and_then(|e| cadcraft_engine::grips::shown_grips(&st.doc, e, st.anno_view()).into_iter().nth(g.1))
+        });
+        let gs = app.session.settings.gripsize as f32;
+        let at = match grip_pos {
+            Some(w) => xf.to_screen(w) + vec2(gs + 4.0, -gs),
+            None => resp.hover_pos().unwrap_or_default(),
+        };
+        let area = egui::Area::new(egui::Id::unique(("grip-menu-popup", g.0, g.1)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(120.0);
+                    if ui.button(crate::i18n::t(if vertex { "Stretch Vertex" } else { "Stretch" })).clicked() {
+                        chosen = Some(None);
+                    }
+                    for a in &options {
+                        if ui.button(crate::i18n::t(a.label())).clicked() {
+                            chosen = Some(Some(*a));
+                        }
+                    }
+                });
+            });
+        let clicked_elsewhere = ctx.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+        if clicked_elsewhere || ctx.input(|i| i.key_pressed(egui::Key::Escape)) || chosen.is_some() {
+            app.canvas.grip_menu = None;
+            app.canvas.grip_menu_hover = false;
+        }
+    } else {
+        let open = crate::context_menu::popup(resp)
+            .show(|ui| {
+                if ui.button(crate::i18n::t(if vertex { "Stretch Vertex" } else { "Stretch" })).clicked() {
+                    chosen = Some(None);
                     ui.close();
                 }
-            }
-        })
-        .is_some();
-    if !open || chosen.is_some() {
-        app.canvas.grip_menu = None;
+                for a in &options {
+                    if ui.button(crate::i18n::t(a.label())).clicked() {
+                        chosen = Some(Some(*a));
+                        ui.close();
+                    }
+                }
+            })
+            .is_some();
+        if !open || chosen.is_some() {
+            app.canvas.grip_menu = None;
+        }
     }
     let Some(choice) = chosen else { return };
     app.canvas.hot_grips = vec![g];

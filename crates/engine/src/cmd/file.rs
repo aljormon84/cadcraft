@@ -1117,6 +1117,9 @@ pub fn drawing_to_save(s: &Session) -> Result<std::sync::Arc<Drawing>> {
     {
         std::sync::Arc::make_mut(&mut d).header.set_saved_view(v.center, v.height);
     }
+    if s.settings.objectisolationmode == 0 && !d.hidden_objects.is_empty() {
+        std::sync::Arc::make_mut(&mut d).hidden_objects.clear();
+    }
     Ok(d)
 }
 

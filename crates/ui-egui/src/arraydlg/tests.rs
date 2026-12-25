@@ -649,7 +649,7 @@ fn edit_x_keeps_the_changes_like_esc() {
         let params = st.doc.array_params(st.doc.entity(a).unwrap()).unwrap();
         match params.kind {
             ArrayKind::Rect(rect) => rect.cols,
-            ArrayKind::Polar(_) => panic!("the edited array is rectangular"),
+            ArrayKind::Polar(_) | ArrayKind::Path(_) => panic!("the edited array is rectangular"),
         }
     };
     assert_eq!(stored_cols(&app), 2, "the X keeps the applied change");
@@ -703,7 +703,7 @@ fn edit_x_with_undo_control_none_closes_cleanly() {
     let params = st.doc.array_params(st.doc.entity(a).unwrap()).unwrap();
     match params.kind {
         ArrayKind::Rect(rect) => assert_eq!(rect.cols, 2, "the array keeps the change"),
-        ArrayKind::Polar(_) => panic!("the edited array is rectangular"),
+        ArrayKind::Polar(_) | ArrayKind::Path(_) => panic!("the edited array is rectangular"),
     }
     assert!(st.undo.is_empty(), "no undo step with Control None");
     assert!(st.redo.is_empty(), "no redo step with Control None");

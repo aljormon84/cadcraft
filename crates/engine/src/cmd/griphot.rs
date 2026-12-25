@@ -243,10 +243,38 @@ impl GripEdit {
         Ok(Step::Done)
     }
 
+    fn cycle_next_option(&mut self, s: &mut Session, current_action: Option<GripAction>) -> Result<Step> {
+        let actions = self.actions(s);
+        let next = match current_action {
+            Some(action) => actions.iter().position(|a| *a == action).and_then(|pos| actions.get(pos + 1).copied()),
+            None if self.mode == GripMode::Stretch => actions.first().copied(),
+            None => None,
+        };
+        if let Some(a) = next {
+            if a.needs_point() {
+                self.ask = Ask::Action(a);
+                s.echo(a.title());
+                Ok(Step::Continue)
+            } else {
+                self.act(s, a, None, None)
+            }
+        } else if current_action.is_some() {
+            self.ask = Ask::Mode;
+            s.echo(self.label());
+            Ok(Step::Continue)
+        } else {
+            self.next_mode(s);
+            s.echo(self.label());
+            Ok(Step::Continue)
+        }
+    }
+
     fn action_input(&mut self, s: &mut Session, action: GripAction, i: Input) -> Result<Step> {
         match i {
             Input::Point(p) => self.act(s, action, Some(p), None),
             Input::Deferred(d) => self.act(s, action, Some(d.at), None),
+            Input::Text(t) if t.trim().eq_ignore_ascii_case("next") => self.cycle_next_option(s, Some(action)),
+            Input::Keyword(k) if k == "Next" => self.cycle_next_option(s, Some(action)),
             Input::Text(t) if matches!(action, GripAction::Lengthen | GripAction::Radius) => {
                 let v = number(&t).filter(|v| v.is_finite()).ok_or_else(|| other("Requires a number or point."))?;
                 self.act(s, action, None, Some(v))
@@ -340,6 +368,7 @@ impl GripEdit {
                     self.ask = Ask::RefFirst;
                     Ok(Step::Continue)
                 }
+                "Next" => self.cycle_next_option(s, None),
                 "eXit" => Ok(Step::Done),
                 other_kw => match self.actions(s).into_iter().find(|a| a.keyword() == other_kw) {
                     Some(a) if a.needs_point() => {
@@ -368,17 +397,22 @@ impl GripEdit {
                     self.edit(s, p, m)
                 }
             }
-            Input::Text(t) => match self.mode {
-                GripMode::Rotate => {
-                    let a = s.angle_settings().rotation(&t).filter(|a| a.is_finite()).ok_or_else(|| other("Requires an angle or point."))?;
-                    self.edit(s, self.base, Some(Mat3::rotate_about(self.base, a)))
+            Input::Text(t) => {
+                if t.trim().eq_ignore_ascii_case("next") {
+                    return self.cycle_next_option(s, None);
                 }
-                GripMode::Scale => {
-                    let f = positive(number(&t))?;
-                    self.edit_scale(s, f)
+                match self.mode {
+                    GripMode::Rotate => {
+                        let a = s.angle_settings().rotation(&t).filter(|a| a.is_finite()).ok_or_else(|| other("Requires an angle or point."))?;
+                        self.edit(s, self.base, Some(Mat3::rotate_about(self.base, a)))
+                    }
+                    GripMode::Scale => {
+                        let f = positive(number(&t))?;
+                        self.edit_scale(s, f)
+                    }
+                    _ => Err(other("Requires a point or an option keyword.")),
                 }
-                _ => Err(other("Requires a point or an option keyword.")),
-            },
+            }
             Input::Pick(_) | Input::Cancel => Ok(Step::Continue),
         }
     }
@@ -453,7 +487,8 @@ impl Interactive for GripEdit {
                     GripAction::ToArc => ("Specify a point on the arc", Accept::POINT),
                     GripAction::Lengthen => ("Specify end point or length change", Accept::POINT_OR_NUMBER),
                     GripAction::Radius => ("Specify radius", Accept::POINT_OR_NUMBER),
-                    GripAction::RemoveVertex | GripAction::ToLine => ("", Accept::POINT),
+                    GripAction::AddLeader => ("Specify leader arrowhead location", Accept::POINT),
+                    GripAction::RemoveVertex | GripAction::ToLine | GripAction::RemoveLeader => ("", Accept::POINT),
                 };
                 Prompt::new(format!("{} {msg}", a.title()), accept).kw(&["eXit"]).base(base)
             }

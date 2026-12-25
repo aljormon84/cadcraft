@@ -509,6 +509,7 @@ impl Session {
             }
             Input::Cancel => {
                 self.pending_window = None;
+                self.pending_lasso = None;
                 Ok(Some(Input::Cancel))
             }
             other => Ok(Some(other)),
@@ -519,6 +520,25 @@ impl Session {
     /// objects go to the command as a pick once the mode is complete.
     fn select_mode_input(&mut self, input: Input) -> Result<Option<Input>> {
         let Some(mut mode) = self.select_mode.take() else { return Ok(Some(input)) };
+        if mode.kind == select::SelectKind::Class {
+            let space = self.space();
+            return match input {
+                Input::Text(name) | Input::Keyword(name) => match select::select_class_in(self.doc()?, &space, self.viewport_frozen(), &name) {
+                    Some(hs) => Ok(Some(Input::Pick(hs))),
+                    None => {
+                        self.echo(format!("No objects of class \"{}\".", name.trim()));
+                        Ok(None)
+                    }
+                },
+                Input::Cancel => Ok(Some(input)),
+                Input::Enter => Ok(None),
+                _ => {
+                    self.echo("Invalid class name.");
+                    self.select_mode = Some(mode);
+                    Ok(None)
+                }
+            };
+        }
         if mode.kind == select::SelectKind::Group {
             let space = self.space();
             return match input {

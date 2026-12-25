@@ -41,7 +41,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 
 /// The array block reference `h`, its array block and parameters (with the block names its items
 /// use).
-fn array_of(d: &Drawing, h: Handle) -> Result<(Insert, Arc<Block>, ArrayParams)> {
+pub(crate) fn array_of(d: &Drawing, h: Handle) -> Result<(Insert, Arc<Block>, ArrayParams)> {
     let e = d.entity(h).ok_or_else(|| other("No such object."))?;
     let p = d.array_params(e).ok_or_else(|| other("The object is not an associative array."))?;
     let EntityKind::Insert(ins) = &e.kind else { return Err(other("The object is not an associative array.")) };
@@ -119,7 +119,7 @@ fn drop_unused(d: &mut Drawing, names: &[String]) {
 
 /// Rebuild array `h` with parameters `p` (and its block reference moved to `insert` when
 /// given): a new array block for this reference, old blocks removed when unused.
-fn rebuild(s: &mut Session, h: Handle, p: ArrayParams, insert: Option<Vec2>) -> Result<()> {
+pub(crate) fn rebuild(s: &mut Session, h: Handle, p: ArrayParams, insert: Option<Vec2>) -> Result<()> {
     if !p.is_valid() {
         return Err(other("The array parameters are not valid."));
     }
@@ -459,6 +459,26 @@ fn apply_params(a: &mut ArrayParams, p: &Value, to_local: &Mat3) -> Result<()> {
                 k.center = to_local.apply(c);
             }
         }
+        ArrayKind::Path(pa) => {
+            if let Some(n) = count_param(p, "items")? {
+                pa.items = n;
+            }
+            if let Some(x) = num_param(p, "spacing")? {
+                pa.spacing = x;
+            }
+            if let Some(r) = p.get("align").and_then(Value::as_bool) {
+                pa.align = r;
+            }
+            if let Some(n) = count_param(p, "rows")? {
+                pa.rows = n;
+            }
+            if let Some(x) = num_param(p, "rowSpacing")? {
+                pa.row_spacing = x;
+            }
+            if let Some(x) = num_param(p, "rowElevation")? {
+                pa.row_elevation = x;
+            }
+        }
     }
     Ok(())
 }
@@ -491,6 +511,25 @@ fn arrayedit_steps(s: &mut Session, p: &Value) -> Result<Value> {
     if bool_or(p, "reset", false) {
         let (_, _, mut a) = array_of(s.doc()?, h)?;
         a.replaced.clear();
+        a.erased.clear();
+        rebuild(s, h, a, None)?;
+    }
+    if let Some(val) = p.get("erase") {
+        let (_, _, mut a) = array_of(s.doc()?, h)?;
+        let mut add = |item| {
+            if !a.erased.contains(&item) {
+                a.erased.push(item);
+            }
+        };
+        if let Some(item) = item_param(val) {
+            add(item);
+        } else if let Some(list) = val.as_array() {
+            for v in list {
+                if let Some(item) = item_param(v) {
+                    add(item);
+                }
+            }
+        }
         rebuild(s, h, a, None)?;
     }
     if let Some(r) = replace {
@@ -576,6 +615,8 @@ enum Stage {
     RepItems,
     /// Source: the item whose objects are placed for editing.
     SourceItem,
+    /// ERase: delete individual items from the array.
+    Erase,
 }
 
 /// ARRAYEDIT: select an array, then change it option by option until eXit.
@@ -620,6 +661,19 @@ fn live_of(p: &ArrayParams, to_world: Option<Mat3>) -> crate::ArrayLive {
                 Some(b),
             )
         }
+        ArrayKind::Path(pa) => (
+            crate::ArrayLiveKind::Rectangular,
+            u64::from(pa.items),
+            u64::from(pa.rows),
+            pa.spacing,
+            pa.row_spacing,
+            pa.row_elevation,
+            u64::from(pa.items),
+            0.0,
+            pa.align,
+            None,
+            None,
+        ),
     };
     crate::ArrayLive {
         kind,
@@ -667,7 +721,7 @@ fn to_world(s: &Session, h: Handle) -> Option<Mat3> {
     let (ins, blk, p) = array_of(d, h).ok()?;
     match p.kind {
         ArrayKind::Polar(_) => Some(ins.transform(blk.base.xy())),
-        ArrayKind::Rect(_) => None,
+        ArrayKind::Rect(_) | ArrayKind::Path(_) => None,
     }
 }
 
@@ -745,12 +799,14 @@ impl EditM {
             "Angle between" => Stage::Between,
             "Fill angle" => Stage::Fill,
             "ROTate items" => Stage::Rotate,
+            "ERase" | "Delete" => Stage::Erase,
             "RESet" => {
                 self.change(s, |p| {
                     p.replaced.clear();
+                    p.erased.clear();
                     Ok(())
                 })?;
-                s.echo("Replaced items were restored.");
+                s.echo("Replaced and erased items were restored.");
                 Stage::Main
             }
             _ => return Err(other("Invalid option keyword.")),
@@ -781,7 +837,7 @@ impl Interactive for EditM {
     fn set_array_live(&mut self, s: &mut Session, v: &crate::ArrayLive) -> Result<()> {
         // Refuse a kind that does not match the array before touching anything.
         let kind = self.params(s).map(|p| match p.kind {
-            ArrayKind::Rect(_) => crate::ArrayLiveKind::Rectangular,
+            ArrayKind::Rect(_) | ArrayKind::Path(_) => crate::ArrayLiveKind::Rectangular,
             ArrayKind::Polar(_) => crate::ArrayLiveKind::Polar,
         });
         if let Some(k) = kind
@@ -852,6 +908,15 @@ impl Interactive for EditM {
                         k.center = to_local.apply(c);
                     }
                 }
+                ArrayKind::Path(pa) => {
+                    pa.items = super::count32(v.cols.max(1));
+                    pa.rows = super::count32(v.rows.max(1));
+                    if v.col_spacing > 0.0 {
+                        pa.spacing = v.col_spacing;
+                    }
+                    pa.row_spacing = v.row_spacing;
+                    pa.row_elevation = v.row_elevation;
+                }
             }
             Ok(())
         })?;
@@ -880,16 +945,21 @@ impl Interactive for EditM {
         let p = self.params(s);
         let rect = p.as_ref().and_then(|p| match &p.kind {
             ArrayKind::Rect(r) => Some(r.clone()),
-            ArrayKind::Polar(_) => None,
+            ArrayKind::Polar(_) | ArrayKind::Path(_) => None,
         });
         let polar = p.as_ref().and_then(|p| match &p.kind {
             ArrayKind::Polar(k) => Some(k.clone()),
-            ArrayKind::Rect(_) => None,
+            ArrayKind::Rect(_) | ArrayKind::Path(_) => None,
+        });
+        let path = p.as_ref().and_then(|p| match &p.kind {
+            ArrayKind::Path(pa) => Some(pa.clone()),
+            ArrayKind::Rect(_) | ArrayKind::Polar(_) => None,
         });
         let (levels, ls) = p.as_ref().map(|p| (p.levels, p.level_spacing)).unwrap_or((1, 0.0));
-        let (cols, rows, cs, rs, elev) = match (&rect, &polar) {
-            (Some(r), _) => (r.cols, r.rows, r.col_spacing, r.row_spacing, r.row_elevation),
-            (_, Some(k)) => (k.items, k.rows, 0.0, k.row_spacing, k.row_elevation),
+        let (cols, rows, cs, rs, elev) = match (&rect, &polar, &path) {
+            (Some(r), _, _) => (r.cols, r.rows, r.col_spacing, r.row_spacing, r.row_elevation),
+            (_, Some(k), _) => (k.items, k.rows, 0.0, k.row_spacing, k.row_elevation),
+            (_, _, Some(pa)) => (pa.items, pa.rows, pa.spacing, pa.row_spacing, pa.row_elevation),
             _ => (1, 1, 0.0, 0.0, 0.0),
         };
         let dist = |m: &str, d: f64| Prompt::new(m, Accept::POINT_OR_NUMBER).default(fmt(d));
@@ -897,10 +967,26 @@ impl Interactive for EditM {
         match self.stage {
             Select => Prompt::new("Select array", Accept::SELECT),
             Main if polar.is_some() => Prompt::new("Enter an option", KEYWORDS)
-                .kw(&["Source", "REPlace", "Base point", "Items", "Angle between", "Fill angle", "Rows", "Levels", "ROTate items", "RESet", "eXit"])
+                .kw(&[
+                    "Source",
+                    "REPlace",
+                    "Base point",
+                    "Items",
+                    "Angle between",
+                    "Fill angle",
+                    "Rows",
+                    "Levels",
+                    "ROTate items",
+                    "ERase",
+                    "RESet",
+                    "eXit",
+                ])
+                .default("eXit"),
+            Main if path.is_some() => Prompt::new("Enter an option", KEYWORDS)
+                .kw(&["Source", "REPlace", "Base point", "Items", "Rows", "Levels", "ERase", "RESet", "eXit"])
                 .default("eXit"),
             Main => Prompt::new("Enter an option", KEYWORDS)
-                .kw(&["Source", "REPlace", "Base point", "Rows", "Columns", "Levels", "RESet", "eXit"])
+                .kw(&["Source", "REPlace", "Base point", "Rows", "Columns", "Levels", "ERase", "RESet", "eXit"])
                 .default("eXit"),
             Base => Prompt::new("Specify base point", Accept::POINT).kw(&["Key point"]).default("centroid"),
             BaseKey => Prompt::new(KEY_POINT_PROMPT, Accept::POINT),
@@ -935,6 +1021,7 @@ impl Interactive for EditM {
             RepKey => Prompt::new("Specify key point on replacement objects to use as base point", Accept::POINT),
             RepItems => Prompt::new("Select an item in array to replace", Accept::POINT).kw(&["Source objects"]),
             SourceItem => Prompt::new("Select item in array", Accept::POINT),
+            Erase => Prompt::new("Select an item in array to delete", Accept::POINT),
         }
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -1017,6 +1104,7 @@ impl Interactive for EditM {
                         match &mut p.kind {
                             ArrayKind::Rect(r) => r.cols = n,
                             ArrayKind::Polar(k) => k.items = n,
+                            ArrayKind::Path(pa) => pa.items = n,
                         }
                         Ok(())
                     })?;
@@ -1031,6 +1119,7 @@ impl Interactive for EditM {
                         match &mut p.kind {
                             ArrayKind::Rect(r) => r.rows = n,
                             ArrayKind::Polar(k) => k.rows = n,
+                            ArrayKind::Path(pa) => pa.rows = n,
                         }
                         Ok(())
                     })?;
@@ -1056,8 +1145,10 @@ impl Interactive for EditM {
                 let p = self.params(s).ok_or_else(|| other("No array selected."))?;
                 let (cur, n) = match (stage, &p.kind) {
                     (ColsSpace | ColsTotal, ArrayKind::Rect(r)) => (r.col_spacing, r.cols),
+                    (ColsSpace | ColsTotal, ArrayKind::Path(pa)) => (pa.spacing, pa.items),
                     (RowsSpace | RowsTotal, ArrayKind::Rect(r)) => (r.row_spacing, r.rows),
                     (RowsSpace | RowsTotal, ArrayKind::Polar(k)) => (k.row_spacing, k.rows),
+                    (RowsSpace | RowsTotal, ArrayKind::Path(pa)) => (pa.row_spacing, pa.rows),
                     (LevelsSpace | LevelsTotal, _) => (p.level_spacing, p.levels),
                     _ => (0.0, 1),
                 };
@@ -1070,8 +1161,10 @@ impl Interactive for EditM {
                         self.change(s, |p| {
                             match (stage, &mut p.kind) {
                                 (ColsSpace | ColsTotal, ArrayKind::Rect(r)) => r.col_spacing = v,
+                                (ColsSpace | ColsTotal, ArrayKind::Path(pa)) => pa.spacing = v,
                                 (RowsSpace | RowsTotal, ArrayKind::Rect(r)) => r.row_spacing = v,
                                 (RowsSpace | RowsTotal, ArrayKind::Polar(k)) => k.row_spacing = v,
+                                (RowsSpace | RowsTotal, ArrayKind::Path(pa)) => pa.row_spacing = v,
                                 _ => p.level_spacing = v,
                             }
                             Ok(())
@@ -1088,6 +1181,7 @@ impl Interactive for EditM {
                         match &mut p.kind {
                             ArrayKind::Rect(r) => r.row_elevation = z,
                             ArrayKind::Polar(k) => k.row_elevation = z,
+                            ArrayKind::Path(pa) => pa.row_elevation = z,
                         }
                         Ok(())
                     })?;
@@ -1157,6 +1251,22 @@ impl Interactive for EditM {
                 return Ok(Step::Done);
             }
             (SourceItem, Input::Enter) => Main,
+            (Erase, Input::Point(at)) => {
+                let tol = s.pixel_size() * s.settings.pickbox;
+                if let Some(item) = item_at(s.doc()?, h, *at, tol) {
+                    self.change(s, |p| {
+                        if !p.erased.contains(&item) {
+                            p.erased.push(item);
+                        }
+                        Ok(())
+                    })?;
+                    s.echo(format!("Item ({}, {}, {}) deleted from array.", item.0, item.1, item.2));
+                } else {
+                    s.echo("No array item found at that point.");
+                }
+                Erase
+            }
+            (Erase, Input::Enter) => Main,
             _ => stage,
         };
         self.stage = next;

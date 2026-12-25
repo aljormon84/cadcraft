@@ -796,7 +796,7 @@ fn edit_live_does_not_overwrite_an_external_change() {
 fn local_center(s: &Session, h: Handle) -> Vec2 {
     match stored(s, h).kind {
         ArrayKind::Polar(k) => k.center,
-        ArrayKind::Rect(_) => panic!("not a polar array"),
+        ArrayKind::Rect(_) | ArrayKind::Path(_) => panic!("not a polar array"),
     }
 }
 

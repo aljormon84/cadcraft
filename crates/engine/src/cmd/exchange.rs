@@ -961,6 +961,7 @@ mod tests {
             levels: 1,
             level_spacing: 0.0,
             replaced: Vec::new(),
+            erased: Vec::new(),
             editing: None,
         });
         let mut src = Drawing::new_metric();

@@ -169,6 +169,8 @@ pub struct Settings {
     /// TEXTEVAL: 1 lets a routine's input be read as LISP where it would be text (default: 0).
     /// Kept for routines that switch it around their prompts; no prompt reads it yet.
     pub texteval: bool,
+    /// OBJECTISOLATIONMODE: 0 (default) isolation lasts for the session; 1 isolation is saved with the drawing.
+    pub objectisolationmode: u8,
 }
 
 impl Default for Settings {
@@ -247,6 +249,7 @@ impl Default for Settings {
             attreq: true,
             attdia: true,
             texteval: false,
+            objectisolationmode: 0,
         }
     }
 }

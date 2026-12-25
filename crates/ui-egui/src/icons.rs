@@ -151,6 +151,7 @@ pub enum Icon {
     PickAdd,
     SelectObjects,
     QuickSelect,
+    IsolateObjects,
     ZoomIn,
     ZoomOut,
     MoveTop,
@@ -1021,6 +1022,17 @@ fn paint_navigation_controls(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, 
             for y in [7.0, 12.0, 17.0] {
                 pen.l(4.0, y, 20.0, y);
             }
+        }
+        IsolateObjects => {
+            pen.rect(7.0, 7.0, 10.0, 10.0, a);
+            pen.poly(&[(3.0, 3.0), (5.0, 3.0)], false, b);
+            pen.poly(&[(3.0, 3.0), (3.0, 5.0)], false, b);
+            pen.poly(&[(21.0, 3.0), (19.0, 3.0)], false, b);
+            pen.poly(&[(21.0, 3.0), (21.0, 5.0)], false, b);
+            pen.poly(&[(3.0, 21.0), (5.0, 21.0)], false, b);
+            pen.poly(&[(3.0, 21.0), (3.0, 19.0)], false, b);
+            pen.poly(&[(21.0, 21.0), (19.0, 21.0)], false, b);
+            pen.poly(&[(21.0, 21.0), (21.0, 19.0)], false, b);
         }
         _ => {}
     }

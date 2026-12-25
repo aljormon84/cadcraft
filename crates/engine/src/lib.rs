@@ -84,7 +84,7 @@ mod view;
 pub use doc_state::{DocState, Snapshot};
 pub use error::{EngineError, Result};
 pub use last_used::{LastUsed, LeaderOrder, LeaderType, MLeaderOptions};
-pub use running::{PendingWindow, Running};
+pub use running::{PendingLasso, PendingWindow, Running};
 pub use settings::Settings;
 pub use view::{ModelTile, ModelTiles, View};
 
@@ -228,6 +228,7 @@ pub struct Session {
     /// command started (a paused routine's `*error*` handler can copy). Taken by the paste.
     pub paste_expects: Option<u64>,
     pub pending_window: Option<PendingWindow>,
+    pub pending_lasso: Option<PendingLasso>,
     /// The document and selection at the press that opened `pending_window` with no command
     /// running and no Shift, until [`Session::idle_release`] takes them.
     idle_press_state: Option<(u64, Vec<Handle>)>,
@@ -336,6 +337,7 @@ impl Session {
             clipboard_base: Vec2::ZERO,
             paste_expects: None,
             pending_window: None,
+            pending_lasso: None,
             idle_press_state: None,
             select_mode: None,
             select_single: false,

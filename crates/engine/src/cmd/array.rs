@@ -23,7 +23,7 @@ use super::{CommandSpec, bad, bool_or, f64_or, find_command, point_param, point_
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 mod classic;
-mod edit;
+pub(crate) mod edit;
 
 /// Most preview entities drawn while the array is edited.
 const PREVIEW_LIMIT: usize = 2000;
@@ -67,7 +67,15 @@ pub fn specs() -> Vec<CommandSpec> {
 
 /// Array parameters around `kind` (the source block is named when the array is made).
 fn params(kind: ArrayKind, levels: u64, level_spacing: f64) -> ArrayParams {
-    ArrayParams { source: "*".into(), kind, levels: u32::try_from(levels).unwrap_or(u32::MAX), level_spacing, replaced: Vec::new(), editing: None }
+    ArrayParams {
+        source: "*".into(),
+        kind,
+        levels: u32::try_from(levels).unwrap_or(u32::MAX),
+        level_spacing,
+        replaced: Vec::new(),
+        erased: Vec::new(),
+        editing: None,
+    }
 }
 
 fn count32(n: u64) -> u32 {

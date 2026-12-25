@@ -75,8 +75,79 @@ pub(super) fn run_arraypath(s: &mut Session, p: &Value) -> Result<Value> {
     // positive spacing) is refused, not ignored; missing or null is the default.
     let count = crate::cmd::array::count_or("arraypath", p, "count", 6)?;
     let spacing = crate::cmd::size_param("arraypath", p, "spacing", false)?;
-    let r = arraypath(s, &hs, path, Some(usize::try_from(count).unwrap_or(usize::MAX)), spacing, bool_or(p, "align", true))?;
+    let align = bool_or(p, "align", true);
+    if bool_or(p, "associative", false) {
+        return run_arraypath_assoc(s, p, &hs, path, usize::try_from(count).unwrap_or(usize::MAX), spacing, align);
+    }
+    let r = arraypath(s, &hs, path, Some(usize::try_from(count).unwrap_or(usize::MAX)), spacing, align)?;
     Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>() }))
+}
+
+fn run_arraypath_assoc(
+    s: &mut Session,
+    p: &Value,
+    hs: &[Handle],
+    path: Handle,
+    count: usize,
+    spacing: Option<f64>,
+    align: bool,
+) -> Result<Value> {
+    let pk = curves::entity(s, path)?.kind;
+    let c = Chain::of(&pk).ok_or_else(|| other("Select a line, arc, circle, polyline, ellipse or spline as the path."))?;
+    let l = c.len();
+    if l <= 1e-12 {
+        return Err(other("The path has no length."));
+    }
+    let objs: Vec<Handle> = hs.iter().copied().filter(|h| *h != path).collect();
+    if objs.is_empty() {
+        return Err(other("Select objects to array."));
+    }
+    let (n, step) = match spacing {
+        Some(sp) if sp.is_finite() && sp > 0.0 => {
+            let fit = (l / sp + 1e-9).floor() as usize;
+            (if c.closed { fit.max(1) } else { fit.saturating_add(1) }, sp)
+        }
+        _ => {
+            let n = count.max(1);
+            (n, if c.closed { l / n as f64 } else { l / (n.max(2) - 1) as f64 })
+        }
+    };
+    let rows = p.get("rows").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(1).max(1);
+    let row_spacing = p.get("rowSpacing").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(1.0);
+    let row_elevation = p.get("rowElevation").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
+    let levels = p.get("levels").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(1).max(1);
+    let level_spacing = p.get("levelSpacing").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(1.0);
+    let total = (n as u64).saturating_mul(u64::from(rows)).saturating_mul(u64::from(levels));
+    crate::cmd::array::check_size(s, total, objs.len())?;
+    let ends = c.end_lengths();
+    let (p0, _) = c.at_length_in(&ends, 0.0).ok_or_else(|| other("The path has no length."))?;
+    let base = super::point_param(p, "base").unwrap_or(p0);
+    let to_local = Mat3::translate(-base);
+    let mut local_segs = c.segs;
+    for seg in &mut local_segs {
+        seg.transform(&to_local);
+    }
+    let pa = cadcraft_doc::PathArray {
+        path: local_segs,
+        closed: c.closed,
+        items: u32::try_from(n).unwrap_or(u32::MAX),
+        spacing: step,
+        align,
+        rows,
+        row_spacing,
+        row_elevation,
+    };
+    let params = cadcraft_doc::ArrayParams {
+        source: "*".into(),
+        kind: cadcraft_doc::ArrayKind::Path(pa),
+        levels,
+        level_spacing,
+        replaced: Vec::new(),
+        erased: Vec::new(),
+        editing: None,
+    };
+    let h = crate::cmd::array::make_assoc(s, &objs, base, params)?;
+    Ok(json!({ "handle": h.hex(), "created": total.saturating_sub(1), "associative": true }))
 }
 
 /// The number of items typed at ARRAYPATH's prompt: a whole number from 1 to 32767, written in

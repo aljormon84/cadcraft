@@ -185,8 +185,16 @@ pub struct CanvasState {
     pub grip_dyn: crate::grip_dyn::GripDyn,
     /// A GRIP edit was running last frame (its grips go cold when it ends).
     grip_editing: bool,
-    /// The grip whose menu (Stretch, Add Vertex, Lengthen…) a right-click opened.
+    /// The grip whose menu (Stretch, Add Vertex, Lengthen…) a right-click or hover opened.
     pub(crate) grip_menu: Option<(Handle, usize)>,
+    /// True when `grip_menu` was opened by hovering over a multifunctional grip (uses floating area).
+    pub(crate) grip_menu_hover: bool,
+    /// Hover state over a multifunctional grip: `(handle, grip_index, hover_start_seconds)`.
+    pub(crate) grip_hover: Option<(Handle, usize, f64)>,
+    /// True while an Alt+drag freehand polygonal lasso selection is active.
+    drag_lasso: bool,
+    /// Tracks whether Ctrl was held on the previous frame (rising edge cycles grip options).
+    grip_ctrl_down: bool,
     /// Dynamic block grips of the selection (cached), the one being dragged, and the list grip
     /// whose choices are open (and whether it opened this frame).
     pub(crate) dyn_grips: crate::dyngrips::Cache,
@@ -1344,7 +1352,9 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     // Right-click on a grip with options (polyline vertex, line end…) opens the grip menu.
     if inside && pressed_secondary && idle && !app.canvas.snap_menu {
         app.canvas.grip_menu = grip_at(app, &xf, hover_pos).filter(|g| !grip_options(app, *g).is_empty());
+        app.canvas.grip_menu_hover = false;
     }
+    handle_grip_hover_and_lasso(app, ui, &resp, &xf, hover_pos);
     let enter = crate::context_menu::in_command(app, ui, inside, pressed_secondary);
     if enter {
         if right_click_cancels_placing(app) {
@@ -1356,7 +1366,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     }
     crate::dyngrips::menu(app, ui.ctx(), &xf);
     if idle && !app.canvas.snap_menu && app.canvas.grip_menu.is_some() {
-        grip_menu(app, &resp);
+        grip_menu(app, &resp, ui.ctx(), &xf);
     } else if (idle && !enter) || app.canvas.snap_menu {
         crate::context_menu::show(app, &resp);
     }
@@ -1547,7 +1557,7 @@ fn selection_band(session: &cadcraft_engine::Session, c: Vec2) -> Option<(Vec2, 
         SelectKind::Window => Some((corner, false)),
         SelectKind::Crossing => Some((corner, true)),
         SelectKind::Box => Some((corner, c.x < corner.x)),
-        SelectKind::Fence | SelectKind::WPolygon | SelectKind::CPolygon | SelectKind::Group => None,
+        SelectKind::Fence | SelectKind::WPolygon | SelectKind::CPolygon | SelectKind::Group | SelectKind::Class => None,
     }
 }
 
@@ -1742,6 +1752,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
             painter.add(Shape::line(pts, st));
         }
     }
+    paint_pending_lasso(app, painter, &xf, &t);
     paint_pointer_overlay(
         &mut CanvasPaint {
             app,
@@ -1765,6 +1776,116 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
         surround,
         sheet,
     );
+}
+
+/// Multifunctional grip hover timer, Alt+drag lasso selection, and Ctrl grip option cycling.
+fn handle_grip_hover_and_lasso(app: &mut CadApp, ui: &egui::Ui, resp: &egui::Response, xf: &Xf, hover_pos: Option<Pos2>) {
+    let rect = resp.rect;
+    let inside = hover_pos.is_some_and(|p| rect.contains(p));
+    let idle = !app.session.prompting();
+    let (pressed_secondary, middle_down, mods) = ui.input(|i| {
+        (i.pointer.button_pressed(egui::PointerButton::Secondary), i.pointer.button_down(egui::PointerButton::Middle), i.modifiers)
+    });
+    if inside && idle && !app.canvas.snap_menu && !pressed_secondary && !app.canvas.drag_lasso {
+        if let Some(g) = grip_at(app, xf, hover_pos).filter(|g| !grip_options(app, *g).is_empty()) {
+            let now = ui.input(|i| i.time);
+            match app.canvas.grip_hover {
+                Some((h, idx, since)) if h == g.0 && idx == g.1 => {
+                    if app.canvas.grip_menu.is_none() && now - since >= 0.4 {
+                        app.canvas.grip_menu = Some(g);
+                        app.canvas.grip_menu_hover = true;
+                    } else if app.canvas.grip_menu.is_none() {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((0.4 - (now - since)).max(0.01)));
+                    }
+                }
+                _ => {
+                    app.canvas.grip_hover = Some((g.0, g.1, now));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+                }
+            }
+        } else {
+            app.canvas.grip_hover = None;
+        }
+    } else {
+        app.canvas.grip_hover = None;
+    }
+    if inside
+        && mods.alt
+        && !middle_down
+        && app.session.pending_lasso.is_none()
+        && resp.drag_started_by(egui::PointerButton::Primary)
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        && rect.contains(origin)
+        && grip_at(app, xf, Some(origin)).is_none()
+        && crate::dyngrips::at(app, xf, Some(origin)).is_none()
+    {
+        app.canvas.drag_lasso = app.session.begin_lasso(xf.to_world(origin));
+    }
+    if app.canvas.drag_lasso
+        && resp.dragged_by(egui::PointerButton::Primary)
+        && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+    {
+        app.session.push_lasso(xf.to_world(pos));
+    }
+    if app.canvas.drag_lasso && resp.drag_stopped_by(egui::PointerButton::Primary) {
+        app.canvas.drag_lasso = false;
+        if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+            app.session.push_lasso(xf.to_world(pos));
+        }
+        let done = if app.session.prompting() {
+            match app.session.finish_command_lasso() {
+                Ok(Some(hs)) => app.session.input(Input::Pick(hs)),
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            }
+        } else {
+            app.session.idle_lasso(mods.shift)
+        };
+        if let Err(e) = done {
+            app.session.echo(e.to_string());
+        }
+    }
+    let ctrl_pressed = mods.ctrl && !app.canvas.grip_ctrl_down && ui.input(|i| i.keys_down.is_empty());
+    app.canvas.grip_ctrl_down = mods.ctrl;
+    if app.session.running.as_ref().is_some_and(|r| r.id == "grip")
+        && ctrl_pressed
+        && let Err(e) = app.session.input(Input::Keyword("Next".into()))
+    {
+        app.session.echo(e.to_string());
+    }
+}
+
+/// Draw the pending freehand polygonal lasso outline and translucent fill.
+fn paint_pending_lasso(app: &CadApp, painter: &egui::Painter, xf: &Xf, t: &Tokens) {
+    let Some(pl) = &app.session.pending_lasso else { return };
+    if pl.pts.len() < 2 {
+        return;
+    }
+    let mut screen_pts: Vec<Pos2> = pl.pts.iter().map(|p| xf.to_screen(*p)).collect();
+    let crossing = pl.is_crossing();
+    if let Some(fill) = selection_area_fill(&app.session.settings, crossing)
+        && screen_pts.len() >= 3
+    {
+        let mut mesh = egui::Mesh::default();
+        for (i, p) in screen_pts.iter().enumerate() {
+            mesh.colored_vertex(*p, fill);
+            if i >= 2 {
+                mesh.indices.extend_from_slice(&[0, (i - 1) as u32, i as u32]);
+            }
+        }
+        if !mesh.is_empty() {
+            painter.add(Shape::mesh(mesh));
+        }
+    }
+    let st = Stroke::new(1.0, if crossing { t.crossing_stroke } else { t.window_stroke });
+    if crossing {
+        painter.extend(dashed_polygon(painter.clip_rect(), &screen_pts, st, 5.0, 3.0));
+    } else {
+        if let Some(first) = screen_pts.first().copied() {
+            screen_pts.push(first);
+        }
+        painter.add(Shape::line(screen_pts, st));
+    }
 }
 
 #[cfg(test)]

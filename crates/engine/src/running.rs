@@ -21,3 +21,23 @@ pub struct PendingWindow {
     pub corner: Vec2,
     pub during_command: bool,
 }
+
+/// A pending freehand polygonal lasso selection started by a drag.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PendingLasso {
+    pub pts: Vec<Vec2>,
+    pub during_command: bool,
+}
+
+impl PendingLasso {
+    /// Crossing when dragged leftward from the start point; window when dragged rightward.
+    pub fn is_crossing(&self) -> bool {
+        let Some(first) = self.pts.first() else { return false };
+        for p in self.pts.iter().skip(1) {
+            if (p.x - first.x).abs() > 1e-6 {
+                return p.x < first.x;
+            }
+        }
+        false
+    }
+}

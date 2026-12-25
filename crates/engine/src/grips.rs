@@ -360,6 +360,10 @@ pub enum GripAction {
     Lengthen,
     /// Arc midpoint: change the radius, keeping the center and angles.
     Radius,
+    /// Multileader: add a new leader line arrowhead.
+    AddLeader,
+    /// Multileader: remove this leader line.
+    RemoveLeader,
 }
 
 impl GripAction {
@@ -372,6 +376,8 @@ impl GripAction {
             GripAction::ToLine => "conVert to line",
             GripAction::Lengthen => "Lengthen",
             GripAction::Radius => "Radius",
+            GripAction::AddLeader => "Add leader",
+            GripAction::RemoveLeader => "Remove leader",
         }
     }
     /// The grip menu label.
@@ -383,6 +389,8 @@ impl GripAction {
             GripAction::ToLine => "Convert to Line",
             GripAction::Lengthen => "Lengthen",
             GripAction::Radius => "Radius",
+            GripAction::AddLeader => "Add Leader",
+            GripAction::RemoveLeader => "Remove Leader",
         }
     }
     /// The mode name on the command line ("** ADD VERTEX **").
@@ -394,11 +402,13 @@ impl GripAction {
             GripAction::ToLine => "** CONVERT TO LINE **",
             GripAction::Lengthen => "** LENGTHEN **",
             GripAction::Radius => "** RADIUS **",
+            GripAction::AddLeader => "** ADD LEADER **",
+            GripAction::RemoveLeader => "** REMOVE LEADER **",
         }
     }
     /// Whether the option needs a point (or value); the others act at once.
     pub fn needs_point(self) -> bool {
-        !matches!(self, GripAction::RemoveVertex | GripAction::ToLine)
+        !matches!(self, GripAction::RemoveVertex | GripAction::ToLine | GripAction::RemoveLeader)
     }
 }
 
@@ -419,6 +429,14 @@ pub fn grip_actions(kind: &EntityKind, index: usize) -> Vec<GripAction> {
         EntityKind::Line(_) if index == 0 || index == 2 => vec![GripAction::Lengthen],
         EntityKind::Arc(_) if index == 0 || index == 2 => vec![GripAction::Lengthen],
         EntityKind::Arc(_) if index == 1 => vec![GripAction::Radius],
+        EntityKind::MLeader(m) => {
+            let total_leader_pts: usize = m.leaders.iter().map(Vec::len).sum();
+            if index < total_leader_pts && m.leaders.len() > 1 {
+                vec![GripAction::AddLeader, GripAction::RemoveLeader]
+            } else {
+                vec![GripAction::AddLeader]
+            }
+        }
         _ => Vec::new(),
     }
 }
@@ -555,6 +573,26 @@ pub fn grip_action(kind: &EntityKind, index: usize, action: GripAction, to: Opti
             }
             a.radius = r;
         }
+        (EntityKind::MLeader(m), GripAction::AddLeader) => {
+            let to = to?;
+            m.leaders.push(vec![to.to3(0.0)]);
+        }
+        (EntityKind::MLeader(m), GripAction::RemoveLeader) => {
+            let mut acc = 0usize;
+            let mut remove_idx = None;
+            for (li, l) in m.leaders.iter().enumerate() {
+                if index >= acc && index < acc + l.len() {
+                    remove_idx = Some(li);
+                    break;
+                }
+                acc += l.len();
+            }
+            let li = remove_idx?;
+            if m.leaders.len() <= 1 || li >= m.leaders.len() {
+                return None;
+            }
+            m.leaders.remove(li);
+        }
         _ => return None,
     }
     Some(k)
@@ -605,6 +643,11 @@ impl Session {
 /// the annotation scale it shows at and its position there. `view`: the active viewport's scale
 /// in MSPACE ([`crate::DocState::anno_view`]), else the current annotation scale applies.
 pub fn shown_grips(d: &Drawing, e: &Entity, view: Option<f64>) -> Vec<Vec2> {
+    if let Some(p) = d.array_params(e)
+        && let Some(g) = p.grips(e)
+    {
+        return g;
+    }
     let mut g = d.anno_shown_in(e, view).grips();
     // A clipped reference's boundary vertices follow its own grips.
     g.extend(clip::vertex_grips(d, e));
