@@ -36,23 +36,11 @@ pub fn leaves(catalog: &str) -> Vec<String> {
 /// hide a `yes`.
 pub const HEADLESS: &[(&str, &str, &str, &str)] = &[
     ("Draw > 3D Modeling > ", "no", "engine-gap", "3D solid and surface creation could be commands"),
-    ("Modify > 3D Operations > ", "no", "engine-gap", "3D operations could be commands"),
     ("Modify > Solid Editing > ", "no", "engine-gap", "solid editing could be commands"),
     ("Modify > Mesh Editing > ", "no", "engine-gap", "mesh editing could be commands"),
     ("Modify > Surface Editing > ", "no", "engine-gap", "surface editing could be commands"),
-    ("View > 3D Views > ", "no", "engine-gap", "a saved view direction could be set by a command"),
-    ("View > Visual Styles > ", "no", "engine-gap", "a visual style could be set by a command"),
     ("View > Render > ", "no", "engine-gap", "rendering could be a command"),
-    ("View > Camera > ", "no", "engine-gap", "cameras could be created by a command"),
-    ("View > Lights", "no", "engine-gap", "lights could be created by a command"),
-    ("View > Hide", "no", "engine-gap", "hidden-line output could be a command"),
-    ("View > Orbit > ", "no", "window", "drags the desktop view"),
-    ("View > Pan > ", "no", "window", "drags the desktop view"),
-    ("View > ViewCube > ", "no", "window", "a desktop view control"),
-    ("View > UCS Icon > ", "no", "window", "a desktop view overlay"),
     ("View > Enter Full Screen", "no", "window", "the desktop window"),
-    ("Tools > New UCS > ", "no", "engine-gap", "a coordinate system could be set by a command"),
-    ("Tools > Named UCS...", "no", "engine-gap", "named coordinate systems could be commands"),
     ("Tools > Customize > ", "no", "window", "a desktop dialog"),
     ("Window > ", "no", "window", "opens or arranges a desktop window or palette"),
     ("Help > ", "no", "window", "a desktop help window or dialog"),
@@ -77,7 +65,6 @@ pub const HEADLESS: &[(&str, &str, &str, &str)] = &[
     ("Insert > Field...", "no", "engine-gap", "fields could be inserted by a command"),
     ("Insert > Drawing Exchange Binary...", "no", "engine-gap", "the import could be a command"),
     ("Insert > ACIS File...", "no", "engine-gap", "the import could be a command"),
-    ("Format > Transparency", "no", "engine-gap", "transparency could be set by a command"),
     ("Tools > Spelling", "no", "engine-gap", "a spell check could be a command"),
     ("Tools > Update Fields", "no", "engine-gap", "updating fields could be a command"),
     ("Tools > Edit Xref in Place", "no", "window", "edits a reference in the desktop view"),
@@ -87,7 +74,6 @@ pub const HEADLESS: &[(&str, &str, &str, &str)] = &[
     ("Tools > Express Tools > Super Hatch > Select Existing Object", "no", "window", "picks an object in the desktop view"),
     ("Modify > Object > External Reference > Frame", "no", "engine-gap", "the frame setting could be a command"),
     ("Modify > Object > Image > ", "no", "engine-gap", "image settings could be commands"),
-    ("Modify > Clip > Image", "no", "engine-gap", "clipping an image could be a command"),
 ];
 
 /// Whether a `HEADLESS` path covers a leaf.

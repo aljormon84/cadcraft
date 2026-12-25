@@ -77,6 +77,7 @@ fn install_io() {
     cadcraft_engine::cmd::file::set_dwg_compat_lost(cadcraft_io::dwg_compat_lost);
     cadcraft_engine::cmd::file::set_dxf_compat_lost(cadcraft_io::dxf_compat_lost);
     cadcraft_engine::cmd::file::set_dwg_notes(cadcraft_io::dwg_notes);
+    cadcraft_engine::cmd::file::set_recover(|b, name| cadcraft_io::read_recovering(b, name).map_err(|e| e.to_string()));
 }
 
 /// `path` as text, for the engine and io calls that take a file name as a string.

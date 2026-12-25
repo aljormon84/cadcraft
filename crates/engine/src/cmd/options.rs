@@ -160,6 +160,10 @@ pub fn reset(s: &mut Session) {
     let d = Settings::default();
     let st = &mut s.settings;
     st.osmode = d.osmode;
+    st.autosnap_marker = d.autosnap_marker;
+    st.autosnap_magnet = d.autosnap_magnet;
+    st.autosnap_tooltip = d.autosnap_tooltip;
+    st.autosnap_track_tooltip = d.autosnap_track_tooltip;
     st.polarmode = d.polarmode;
     st.otrack = d.otrack;
     st.polar_flags = d.polar_flags;
