@@ -279,6 +279,12 @@ pub struct Canvas {
     pub snap_marker: f32,
     /// The colour selected objects are highlighted in.
     pub selection: Option<Color32>,
+    /// Optional crosshair colour override.
+    pub crosshair: Option<Color32>,
+    /// Optional object snap marker colour override.
+    pub snap: Option<Color32>,
+    /// Optional grip square colour override.
+    pub grip: Option<Color32>,
 }
 
 /// How opaque [`Tokens::selection_faded`] is next to the selection colour.
@@ -289,7 +295,7 @@ pub const SNAP_MARKER: f32 = 11.0;
 
 impl Default for Canvas {
     fn default() -> Self {
-        Canvas { model: None, paper: None, snap_marker: SNAP_MARKER, selection: None }
+        Canvas { model: None, paper: None, snap_marker: SNAP_MARKER, selection: None, crosshair: None, snap: None, grip: None }
     }
 }
 
@@ -303,7 +309,15 @@ impl Canvas {
             Some(c) => (c, c.gamma_multiply(SELECTION_FADE)),
             None => (t.selection, t.selection_faded),
         };
-        Tokens { paper: self.paper.unwrap_or(t.paper), selection, selection_faded, ..t }
+        Tokens {
+            paper: self.paper.unwrap_or(t.paper),
+            selection,
+            selection_faded,
+            crosshair: self.crosshair.unwrap_or(t.crosshair),
+            snap: self.snap.unwrap_or(t.snap),
+            grip: self.grip.unwrap_or(t.grip),
+            ..t
+        }
     }
 }
 

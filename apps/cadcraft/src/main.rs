@@ -202,6 +202,7 @@ pub fn install_io() {
     cadcraft_engine::cmd::file::set_write_as(|d, name, o| {
         cadcraft_io::write_with(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary }).map_err(|e| e.to_string())
     });
+    cadcraft_engine::cmd::file::set_recover(|b, name| cadcraft_io::read_recovering(b, name).map_err(|e| e.to_string()));
     // System printers, through craft-print: CUPS on macOS and Linux, the spooler on Windows.
     #[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
     cadcraft_engine::cmd::plotters::set_system_printers(cadcraft_engine::cmd::plotters::SystemPrinters {

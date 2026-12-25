@@ -1565,3 +1565,6 @@ menu	View	视图
 	Toggle Object Isolation	切换对象隔离
 	Edit Tolerance	编辑公差
 	Match Properties Settings	特性匹配设置
+	Clip Image	剪裁图像
+	Image	图像
+	MPolygon	多边形填充

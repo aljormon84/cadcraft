@@ -303,8 +303,92 @@ pub struct Recoverable {
     pub bytes: u64,
 }
 
+/// Storage hooks for platforms without a native file system (e.g. web/wasm).
+pub struct StorageHooks {
+    pub write: fn(path: &str, bytes: &[u8]) -> std::result::Result<(), String>,
+    pub read: fn(path: &str) -> std::result::Result<Vec<u8>, String>,
+    pub delete: fn(path: &str) -> std::result::Result<(), String>,
+    pub list: fn() -> Vec<Recoverable>,
+}
+
+static STORAGE: std::sync::OnceLock<StorageHooks> = std::sync::OnceLock::new();
+
+/// Install storage hooks for autosave and Drawing Recovery on platforms without a file system.
+pub fn set_storage(h: StorageHooks) {
+    let _ = STORAGE.set(h);
+}
+
+pub fn storage() -> Option<&'static StorageHooks> {
+    STORAGE.get()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
+
+#[cfg(target_arch = "wasm32")]
+pub use web::*;
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A web instance id matching [`is_instance_id`].
+    pub fn instance_id() -> String {
+        "0-1".to_string()
+    }
+
+    pub fn recoverable(_dir: &Path, _own: &str) -> Vec<Recoverable> {
+        storage().map(|s| (s.list)()).unwrap_or_default()
+    }
+
+    pub fn discard(path: &str) {
+        if let Some(s) = storage() {
+            let _ = (s.delete)(path);
+        }
+    }
+
+    pub fn prune_locks(_dir: &Path) {}
+
+    impl Autosaver {
+        pub fn tick(&mut self, s: &Session) -> Option<Duration> {
+            self.tick_at(s, 0.0)
+        }
+
+        pub fn tick_at(&mut self, s: &Session, now: f64) -> Option<Duration> {
+            let minutes = savetime();
+            let jobs = self.plan(s, now, minutes, "web");
+            let write_hook = crate::cmd::file::io().map(|h| h.write);
+            for job in jobs {
+                match job {
+                    Job::Delete { path } => discard(&path),
+                    Job::Write { uid, path, doc } => {
+                        if let (Some(write_fn), Some(store)) = (write_hook, storage()) {
+                            match write_fn(&doc, "autosave.dxf").and_then(|bytes| (store.write)(&path, &bytes)) {
+                                Ok(()) => {
+                                    self.failed.remove(&uid);
+                                }
+                                Err(e) => {
+                                    self.failed.insert(uid, e);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            self.next_due(now, minutes).and_then(|s| Duration::try_from_secs_f64(s).ok())
+        }
+
+        pub fn shutdown(&mut self) {
+            for path in self.files() {
+                discard(&path);
+            }
+            self.docs.clear();
+        }
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {

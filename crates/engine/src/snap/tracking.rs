@@ -867,7 +867,8 @@ impl crate::Session {
         let grid = grid_point(&doc, &space, &s, raw);
         if let Some(h) = hit {
             self.tracking.last = None;
-            return CursorSnap { point: h.point, snap: Some(h), track: None, wait, grid };
+            let pt = if s.autosnap_magnet { h.point } else { raw };
+            return CursorSnap { point: pt, snap: Some(h), track: None, wait, grid };
         }
         let mut p = grid.unwrap_or(raw);
         if let Some(mut t) = self.tracking.track_with_frozen(&doc, &space, p, q.aperture, q.tol, &cfg, q.base, &frozen) {

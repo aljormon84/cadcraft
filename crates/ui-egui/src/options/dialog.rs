@@ -237,6 +237,10 @@ fn display(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
         color_row(ui, app.options.paper_background, Tokens::DARK.paper, "paperBackground", changes, paper_caption.id);
         ui.end_row();
 
+        let crosshair_color_caption = ui.label(crate::tl!("Crosshair color"));
+        color_row(ui, app.options.crosshair_color, Tokens::DARK.crosshair, "crosshairColor", changes, crosshair_color_caption.id);
+        ui.end_row();
+
         let crosshair_caption = ui.label(crate::tl!("Crosshair size"));
         ui.horizontal(|ui| {
             let mut size = app.session.settings.cursorsize;
@@ -456,6 +460,10 @@ fn drafting(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>, s
         });
         ui.end_row();
 
+        let marker_color_caption = ui.label(crate::tl!("Snap marker color"));
+        color_row(ui, app.options.snap_marker_color, Tokens::DARK.snap, "snapMarkerColor", changes, marker_color_caption.id);
+        ui.end_row();
+
         let aperture_caption = ui.label(crate::tl!("Object snap aperture"));
         ui.horizontal(|ui| {
             let mut aperture = app.session.settings.aperture;
@@ -469,6 +477,8 @@ fn drafting(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>, s
         ui.end_row();
     });
     hint(ui, crate::tl!("The aperture is how near the cursor must come to a point for an object snap to find it."));
+    ui.add_space(6.0);
+    autosnap_toggles(app, ui, changes);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(crate::tl!("Snap, grid, polar tracking and Dynamic Input:"));
@@ -566,6 +576,9 @@ fn selection(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) 
                 changes.insert("GRIPOBJLIMIT".into(), json!(limit));
             }
         });
+        right.add_space(4.0);
+        let grip_color_caption = right.label(crate::tl!("Grip color"));
+        color_row(right, app.options.grip_color, Tokens::DARK.grip, "gripColor", changes, grip_color_caption.id);
         right.add_space(8.0);
         heading(right, crate::tl!("Preview"));
         right.label(crate::tl!("Selection preview"));
@@ -841,6 +854,27 @@ fn right_click_window(o: &super::UiOptions, ctx: &egui::Context, open: &mut bool
     }
 }
 
+fn autosnap_toggles(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
+    let st = &app.session.settings;
+    let (mut marker, mut magnet, mut tip, mut track_tip) =
+        (st.autosnap_marker, st.autosnap_magnet, st.autosnap_tooltip, st.autosnap_track_tooltip);
+    let mut changed = false;
+    heading(ui, crate::tl!("AutoSnap settings"));
+    changed |= ui.checkbox(&mut marker, crate::tl!("Marker")).changed();
+    changed |= ui.checkbox(&mut magnet, crate::tl!("Magnet")).changed();
+    changed |= ui.checkbox(&mut tip, crate::tl!("Display AutoSnap tooltip")).changed();
+    changed |= ui.checkbox(&mut track_tip, crate::tl!("Display polar tracking tooltip")).changed();
+    if changed {
+        let bits = u32::from(marker)
+            | (u32::from(magnet) << 1)
+            | (u32::from(tip) << 2)
+            | (u32::from(st.polarmode) << 3)
+            | (u32::from(st.otrack) << 4)
+            | (u32::from(track_tip) << 5);
+        changes.insert("AUTOSNAP".into(), json!(bits));
+    }
+}
+
 fn profiles(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
     ui.label(crate::tl!(
         "CADCraft keeps these preferences, object snap modes and drafting toggles for your user account and restores them when it starts."
@@ -852,6 +886,23 @@ fn profiles(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
         }
         if ui.button(crate::tl!("Copy as JSON")).clicked() {
             ui.ctx().copy_text(serde_json::to_string_pretty(&super::report(app)).unwrap_or_default());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui.button(crate::tl!("Export Profile...")).clicked()
+            && let Some(pick) = &app.services.pick_save
+            && let Some(path) = pick("cadcraft-profile.json")
+        {
+            let json_str = serde_json::to_string_pretty(&super::report(app)).unwrap_or_default();
+            let _ = std::fs::write(&path, json_str);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui.button(crate::tl!("Import Profile...")).clicked()
+            && let Some(pick) = &app.services.pick_open
+            && let Some(path) = pick()
+            && let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text)
+        {
+            changes.extend(map);
         }
     });
     hint(ui, crate::tl!("Reset keeps the interface language."));

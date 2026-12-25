@@ -74,6 +74,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .enabled(has_doc)
             .noundo()
             .interactive(|_| Ok(Box::new(pick::HatchPickM::default()))),
+        CommandSpec::new("mpolygon", "MPolygon", run_mpolygon)
+            .params("{points?: [[x,y]], handles?: [hex], pattern?: string} → {boundary|boundaries, hatch}")
+            .interactive(|_| Ok(Box::new(MPolygonM::default()))),
     ]
 }
 
@@ -880,7 +883,22 @@ impl HatchSettings {
             1.0,
             0.0,
         ));
-        let pattern = str_param(p, "pattern").map(str::to_ascii_uppercase).unwrap_or(hdr.0);
+        let inh = str_param(p, "inherit").and_then(Handle::parse_hex).and_then(|h| {
+            let d = s.try_doc()?;
+            let e = d.entity(h)?;
+            if let EntityKind::Hatch(hh) = &e.kind { Some(hh.clone()) } else { None }
+        });
+        let (def_pat, def_scale, def_ang, def_assoc, def_style) = match &inh {
+            Some(hh) => (hh.pattern.clone(), hh.scale, hh.angle, hh.associative, hh.style),
+            None => (
+                hdr.0,
+                hdr.1,
+                hdr.2,
+                s.try_doc().is_none_or(|d| d.header.i64("HPASSOC", 1) != 0),
+                s.try_doc().map_or(0, |d| d.header.i64("HPISLANDDETECTION", 0).clamp(0, 2) as u8),
+            ),
+        };
+        let pattern = str_param(p, "pattern").map(str::to_ascii_uppercase).unwrap_or(def_pat);
         let g = gradient.then(|| Gradient {
             name: str_param(p, "name").and_then(gradient_name).unwrap_or("LINEAR").to_string(),
             color1: str_param(p, "color1").and_then(Color::parse).unwrap_or(Color::Index(5)),
@@ -889,16 +907,16 @@ impl HatchSettings {
             centered: bool_or(p, "centered", true),
         });
         let lines = s.try_doc().and_then(|d| drawing_lines(d, &pattern)).unwrap_or_else(|| patfile::lines_for(&pattern));
-        let scale = f64_or(p, "scale", hdr.1).max(1e-9);
+        let scale = f64_or(p, "scale", def_scale).max(1e-9);
         HatchSettings {
             lines,
             pattern,
             scale,
             user_spacing: scale,
-            angle: p.get("angle").and_then(Value::as_f64).map(f64::to_radians).unwrap_or(hdr.2),
+            angle: p.get("angle").and_then(Value::as_f64).map(f64::to_radians).unwrap_or(def_ang),
             double: false,
             gradient: g,
-            associative: bool_or(p, "associative", s.try_doc().is_none_or(|d| d.header.i64("HPASSOC", 1) != 0)),
+            associative: bool_or(p, "associative", def_assoc),
             separate: bool_or(p, "separate", s.doc().is_ok_and(|d| d.header.i64("HPSEPARATE", 0) != 0)),
             origin: point_param(p, "origin").filter(|o| o.is_finite()).unwrap_or_else(|| {
                 s.try_doc().and_then(|d| d.header.point("HPORIGIN")).map(|o| o.xy()).filter(|o| o.is_finite()).unwrap_or(Vec2::ZERO)
@@ -910,9 +928,7 @@ impl HatchSettings {
                     .and_then(OriginMode::parse)
                     .unwrap_or_else(|| OriginMode::from_index(s.try_doc().map_or(0, |d| d.header.i64("HPORIGINMODE", 0))))
             },
-            style: str_param(p, "style")
-                .and_then(island_style)
-                .unwrap_or_else(|| s.try_doc().map_or(0, |d| d.header.i64("HPISLANDDETECTION", 0).clamp(0, 2) as u8)),
+            style: str_param(p, "style").and_then(island_style).unwrap_or(def_style),
         }
     }
     fn hatch(&self, mut loops: Vec<HatchLoop>) -> EntityKind {
@@ -1742,6 +1758,80 @@ impl Interactive for BoundaryM {
                 }
                 _ => Ok(Step::Continue),
             },
+        }
+    }
+}
+
+/// MPOLYGON: create a closed polyline boundary paired with an associative fill.
+pub fn run_mpolygon(s: &mut Session, p: &Value) -> Result<Value> {
+    let handles: Vec<Handle> = match p.get("handles") {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).filter_map(Handle::parse_hex).collect(),
+        _ => Vec::new(),
+    };
+    let pattern = p.get("pattern").and_then(Value::as_str).unwrap_or("SOLID");
+    if !handles.is_empty() {
+        let hex_handles: Vec<String> = handles.iter().map(|h| h.hex()).collect();
+        let hatch_res = run_hatch(s, &json!({ "handles": hex_handles, "pattern": pattern, "associative": true }))?;
+        s.echo("MPOLYGON: converted boundary to MPolygon with associative fill.");
+        return Ok(json!({ "boundaries": hex_handles, "hatch": hatch_res.get("handles").or_else(|| hatch_res.get("handle")) }));
+    }
+    let pts = points_param(p, "points").unwrap_or_default();
+    if pts.len() < 3 {
+        return Err(bad("mpolygon", "at least 3 points required to create an MPolygon"));
+    }
+    let verts = pts.iter().map(|&pt| PolyVertex::new(pt)).collect();
+    let poly = cadcraft_doc::LwPolyline {
+        vertices: verts,
+        closed: true,
+        const_width: 0.0,
+        elevation: s.doc()?.header.f64("ELEVATION", 0.0),
+        plinegen: false,
+    };
+    let poly_h = s.add_entity(EntityKind::LwPolyline(poly))?;
+    let hatch_res = run_hatch(s, &json!({ "handles": [poly_h.hex()], "pattern": pattern, "associative": true }))?;
+    s.echo("MPolygon created.");
+    Ok(json!({ "boundary": poly_h.hex(), "hatch": hatch_res.get("handles").or_else(|| hatch_res.get("handle")) }))
+}
+
+#[derive(Default)]
+struct MPolygonM {
+    pts: Vec<Vec2>,
+}
+
+impl Interactive for MPolygonM {
+    fn name(&self) -> &'static str {
+        "MPOLYGON"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if self.pts.is_empty() {
+            Prompt::new("Specify first point of MPolygon", Accept::POINT)
+        } else if self.pts.len() < 3 {
+            Prompt::new("Specify next point", Accept::POINT).base_opt(self.pts.last().copied())
+        } else {
+            Prompt::new("Specify next point", Accept::POINT).kw(&["Close"]).base_opt(self.pts.last().copied())
+        }
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Point(p) => {
+                self.pts.push(p);
+                Ok(Step::Continue)
+            }
+            Input::Keyword(k) if k.eq_ignore_ascii_case("close") => {
+                if self.pts.len() >= 3 {
+                    let pts_json: Vec<[f64; 2]> = self.pts.iter().map(|p| [p.x, p.y]).collect();
+                    run_mpolygon(s, &json!({ "points": pts_json }))?;
+                }
+                Ok(Step::Done)
+            }
+            Input::Enter => {
+                if self.pts.len() >= 3 {
+                    let pts_json: Vec<[f64; 2]> = self.pts.iter().map(|p| [p.x, p.y]).collect();
+                    run_mpolygon(s, &json!({ "points": pts_json }))?;
+                }
+                Ok(Step::Done)
+            }
+            _ => Ok(Step::Continue),
         }
     }
 }

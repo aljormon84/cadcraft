@@ -171,6 +171,14 @@ pub struct Settings {
     pub texteval: bool,
     /// OBJECTISOLATIONMODE: 0 (default) isolation lasts for the session; 1 isolation is saved with the drawing.
     pub objectisolationmode: u8,
+    /// AUTOSNAP bit 1: display AutoSnap marker.
+    pub autosnap_marker: bool,
+    /// AUTOSNAP bit 2: pull cursor to snap point (magnet).
+    pub autosnap_magnet: bool,
+    /// AUTOSNAP bit 4: display AutoSnap tooltip.
+    pub autosnap_tooltip: bool,
+    /// AUTOSNAP bit 32: display polar and object-snap tracking tooltips.
+    pub autosnap_track_tooltip: bool,
 }
 
 impl Default for Settings {
@@ -250,6 +258,10 @@ impl Default for Settings {
             attdia: true,
             texteval: false,
             objectisolationmode: 0,
+            autosnap_marker: true,
+            autosnap_magnet: true,
+            autosnap_tooltip: true,
+            autosnap_track_tooltip: true,
         }
     }
 }

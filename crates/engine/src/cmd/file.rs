@@ -52,6 +52,19 @@ pub fn io() -> Option<&'static IoHooks> {
     IO.get()
 }
 
+/// Tolerant reader hook installed for RECOVER; falls back to [`IoHooks::read`] when unset.
+pub type RecoverRead = fn(&[u8], &str) -> std::result::Result<Drawing, String>;
+
+static RECOVER_READ: OnceLock<RecoverRead> = OnceLock::new();
+
+pub fn set_recover(f: RecoverRead) {
+    let _ = RECOVER_READ.set(f);
+}
+
+pub fn recover_read() -> Option<RecoverRead> {
+    RECOVER_READ.get().copied()
+}
+
 /// [`IoHooks::read`] that also takes the [`ReadControl`] of a read on another thread: the reader
 /// reports its stages to it and stops, with an error, once it is cancelled (#3830).
 pub type ControlledRead = fn(&[u8], &str, &ReadControl) -> std::result::Result<Drawing, String>;

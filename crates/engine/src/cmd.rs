@@ -6,6 +6,7 @@ mod annotate;
 mod array;
 mod audit;
 pub(crate) mod blocks;
+mod clip;
 pub mod clipboard;
 pub mod constraints;
 mod dimstyle_cli;
@@ -220,6 +221,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(hatch::specs());
         v.extend(overkill::specs());
         v.extend(blocks::specs());
+        v.extend(clip::specs());
         v.extend(modify::specs());
         v.extend(vertexedit::specs());
         v.extend(draworder::specs());

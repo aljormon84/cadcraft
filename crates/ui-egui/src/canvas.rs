@@ -693,10 +693,24 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     let view = frame.view;
     // Acquired tracking points and the polar / tracking paths under the cursor.
     if app.canvas.cursor.is_some() {
-        draw_tracking(painter, &xf, &app.session.tracking.acquired, app.canvas.track.as_ref(), view.height * 4.0, app.session.input_ucs().rotation());
+        draw_tracking(
+            painter,
+            &xf,
+            &app.session.tracking.acquired,
+            app.canvas.track.as_ref(),
+            view.height * 4.0,
+            app.session.input_ucs().rotation(),
+            app.session.settings.autosnap_track_tooltip,
+        );
     }
     if let (Some(hit), Some(_)) = (app.canvas.snap, app.canvas.cursor) {
-        draw_snap_marker(painter, xf.to_screen(hit.point), &hit);
+        draw_snap_marker(
+            painter,
+            xf.to_screen(hit.point),
+            &hit,
+            app.session.settings.autosnap_marker,
+            app.session.settings.autosnap_tooltip,
+        );
     }
     draw_tiles(app, ui, tiles);
     // UCS icon, ViewCube and viewport label.

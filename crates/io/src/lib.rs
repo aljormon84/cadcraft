@@ -102,6 +102,37 @@ pub fn read(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> {
     read_source(bytes, name.as_ref()).map(|(d, _)| d)
 }
 
+/// Tolerant read for RECOVER: tries strict [`read`] first, then salvages damaged ASCII DXF files
+/// by dropping malformed or truncated tag pairs and appending a synthetic `0 / EOF` marker.
+pub fn read_recovering(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> {
+    match read(bytes, &name) {
+        Ok(d) => Ok(d),
+        Err(first_err) => {
+            if craft_dwg::is_dwg(bytes) || matches!(Format::from_path(name.as_ref()), Some(Format::Svg | Format::Svgz)) {
+                return Err(first_err);
+            }
+            let text = String::from_utf8_lossy(bytes);
+            let lines: Vec<&str> = text.lines().collect();
+            let mut salvaged = String::with_capacity(text.len() + 16);
+            let mut i = 0;
+            while i + 1 < lines.len() {
+                if let Some(code) = lines.get(i).and_then(|l| l.trim().parse::<i32>().ok()) {
+                    let val = lines.get(i + 1).copied().unwrap_or("");
+                    salvaged.push_str(&code.to_string());
+                    salvaged.push('\n');
+                    salvaged.push_str(val);
+                    salvaged.push('\n');
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            salvaged.push_str("0\nEOF\n");
+            dxf_read::read_with_origin(salvaged.as_bytes(), false, &ReadControl::default()).map_err(|_| first_err)
+        }
+    }
+}
+
 /// [`read`] for a read on another thread (#3830): its stages go to `control`, and once `control`
 /// is cancelled it stops at its next check with [`IoError::Cancelled`]. A DXF is checked between
 /// sections, every few hundred records and between the passes that put the drawing together; a
