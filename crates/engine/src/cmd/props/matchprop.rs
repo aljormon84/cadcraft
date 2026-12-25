@@ -21,6 +21,8 @@ pub struct MatchProps {
     pub transparency: bool,
     pub thickness: bool,
     pub plot_style: bool,
+    pub material: bool,
+    pub shadow: bool,
     /// Dimension style and overrides of dimensions; the style of leaders.
     pub dimension: bool,
     /// Text style, height, width factor and oblique angle of text and multiline text.
@@ -35,6 +37,8 @@ pub struct MatchProps {
     pub table: bool,
     /// Style, arrowhead size, landing and leader type of multileaders.
     pub multileader: bool,
+    /// Center object properties of center marks and centerlines.
+    pub center: bool,
 }
 
 impl Default for MatchProps {
@@ -54,6 +58,8 @@ const FIELDS: &[(&str, &str, Field)] = &[
     ("TRansparency", "transparency", |m| &mut m.transparency),
     ("THickness", "thickness", |m| &mut m.thickness),
     ("PLotstyle", "plotStyle", |m| &mut m.plot_style),
+    ("MAt", "material", |m| &mut m.material),
+    ("SHadow", "shadow", |m| &mut m.shadow),
     ("DImension", "dimension", |m| &mut m.dimension),
     ("TExt", "text", |m| &mut m.text),
     ("Hatch", "hatch", |m| &mut m.hatch),
@@ -61,6 +67,7 @@ const FIELDS: &[(&str, &str, Field)] = &[
     ("Viewport", "viewport", |m| &mut m.viewport),
     ("TAble", "table", |m| &mut m.table),
     ("Multileader", "multileader", |m| &mut m.multileader),
+    ("CEnter", "center", |m| &mut m.center),
 ];
 
 impl MatchProps {
@@ -74,6 +81,8 @@ impl MatchProps {
             transparency: on,
             thickness: on,
             plot_style: on,
+            material: on,
+            shadow: on,
             dimension: on,
             text: on,
             hatch: on,
@@ -81,6 +90,7 @@ impl MatchProps {
             viewport: on,
             table: on,
             multileader: on,
+            center: on,
         }
     }
     /// The settings that are on, by name.
@@ -229,6 +239,37 @@ fn copy_props(src: &Entity, dst: &mut Entity, m: &MatchProps) {
         }
         _ => {}
     }
+    if m.center {
+        copy_center_xdata(src, dst);
+    }
+}
+
+fn copy_center_xdata(src: &Entity, dst: &mut Entity) {
+    let is_center = |v: &str| v.eq_ignore_ascii_case("ACAD_CENTERLINE") || v.eq_ignore_ascii_case("ACAD_CENTERMARK");
+    let mut center_xdata = Vec::new();
+    let mut in_center = false;
+    for t in &src.common.xdata {
+        if t.code == 1001 {
+            in_center = is_center(&t.value);
+        }
+        if in_center {
+            center_xdata.push(t.clone());
+        }
+    }
+    if !center_xdata.is_empty() {
+        let mut kept = Vec::new();
+        let mut in_dst_center = false;
+        for t in &dst.common.xdata {
+            if t.code == 1001 {
+                in_dst_center = is_center(&t.value);
+            }
+            if !in_dst_center {
+                kept.push(t.clone());
+            }
+        }
+        dst.common.xdata = kept;
+        dst.common.xdata.extend(center_xdata);
+    }
 }
 
 /// Copy the chosen properties from `src` to `targets`, skipping the source itself and objects on
@@ -264,11 +305,53 @@ pub(super) fn run_matchprop(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => targets(s, &json!({ "handles": v }))?,
     };
     let m = match p.get("properties") {
-        None | Some(Value::Null) => MatchProps::default(),
+        None | Some(Value::Null) => s.last_used.matchprop,
         Some(v) => MatchProps::from_json(v)?,
     };
     let n = match_onto(s, src, &tg, &m)?;
     Ok(json!({ "changed": n }))
+}
+
+pub(super) fn run_matchprop_settings(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some(v) = p.get("properties")
+        && !v.is_null()
+    {
+        s.last_used.matchprop = match v {
+            Value::Object(o) => {
+                let mut m = s.last_used.matchprop;
+                for (n, x) in o {
+                    let on = x.as_bool().ok_or_else(|| bad("matchprop.settings", format!("`properties.{n}` must be true or false")))?;
+                    if !m.set(n, on) {
+                        return Err(bad("matchprop.settings", format!("unknown property `{n}`")));
+                    }
+                }
+                m
+            }
+            other => MatchProps::from_json(other)?,
+        };
+    }
+    let m = s.last_used.matchprop;
+    Ok(json!({
+        "color": m.color,
+        "layer": m.layer,
+        "linetype": m.linetype,
+        "ltscale": m.ltscale,
+        "lineweight": m.lineweight,
+        "transparency": m.transparency,
+        "thickness": m.thickness,
+        "plotStyle": m.plot_style,
+        "material": m.material,
+        "shadow": m.shadow,
+        "dimension": m.dimension,
+        "text": m.text,
+        "hatch": m.hatch,
+        "polyline": m.polyline,
+        "viewport": m.viewport,
+        "table": m.table,
+        "multileader": m.multileader,
+        "center": m.center,
+        "active": m.names(),
+    }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,13 +395,17 @@ fn label(name: &str) -> &'static str {
         "transparency" => "Transparency",
         "thickness" => "Thickness",
         "plotStyle" => "PlotStyle",
+        "material" => "Material",
+        "shadow" => "Shadow",
         "dimension" => "Dim",
         "text" => "Text",
         "hatch" => "Hatch",
         "polyline" => "Polyline",
         "viewport" => "Viewport",
         "table" => "Table",
-        _ => "Multileader",
+        "multileader" => "Multileader",
+        "center" => "Center",
+        _ => "Special",
     }
 }
 

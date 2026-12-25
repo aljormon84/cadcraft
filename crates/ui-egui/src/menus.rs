@@ -725,12 +725,36 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             crate::hatchdlg::open_edit(app);
             Ok(Value::Null)
         }
+        "tolerance" | "tol" | "ui.dialog.tolerance" | "tolerance.edit" | "toledit" if params.is_null() && app.session.state().is_ok() => {
+            open_tolerance_dialog(app);
+            Ok(Value::Null)
+        }
+        "matchprop.settings" | "ui.dialog.matchprop" if params.is_null() => {
+            crate::matchpropdlg::open(app);
+            Ok(Value::Null)
+        }
         "properties" | "pr" | "props" | "ch" if params.is_null() => {
             crate::docking::command(app, false, &json!({"operation":"open", "panel":"properties"}))
         }
         _ => return None,
     };
     Some(r)
+}
+
+fn open_tolerance_dialog(app: &mut CadApp) {
+    let tol_h = app
+        .session
+        .selection()
+        .iter()
+        .find(|&&h| {
+            app.session.doc().ok().and_then(|d| d.entity(h)).is_some_and(|e| matches!(e.kind, cadcraft_doc::EntityKind::Tolerance(_)))
+        })
+        .copied();
+    if let Some(h) = tol_h {
+        crate::tolerancedlg::open_edit(app, h);
+    } else {
+        crate::tolerancedlg::open_create(app);
+    }
 }
 
 /// The format a Save dialog suggests: `format` when the call names `dxf` or `dwg`, otherwise the

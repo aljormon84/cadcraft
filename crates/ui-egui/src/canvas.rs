@@ -41,7 +41,7 @@ use grips::{click_grip, draw_selection_grips, grip_at, grip_menu, grip_options};
 use list::{AnnoOthers, OnlyList, PrimIndex, draw_anno_others, ensure_list, rebuilt_preview, weights};
 #[cfg(test)]
 use list::{preview_options, prims_of};
-use pick::{array_at, edit_text_at, hatch_at, wheel_zoom_points};
+use pick::{array_at, edit_text_at, hatch_at, tolerance_at, wheel_zoom_points};
 #[cfg(test)]
 use viewport::viewport_highlight_tolerance;
 use viewport::{HoverPart, VpContent, VpHighlight, draw_vp_content, ensure_vp_content};
@@ -920,6 +920,17 @@ fn handle_double_click(app: &mut CadApp, ctx: DoubleClickContext<'_>) -> Option<
             app.canvas.list = None;
             return None;
         }
+    }
+    // Double-click a geometric tolerance to edit it in the Geometric Tolerance dialog.
+    if inside
+        && double
+        && app.session.running.is_none()
+        && let Some(hp) = hover
+        && let Some(h) = tolerance_at(app, xf.to_world(hp), scale)
+    {
+        app.session.set_selection(vec![h]);
+        crate::tolerancedlg::open_edit(app, h);
+        return None;
     }
     // Double-click text to edit it, as in AutoCAD: TEXTEDIT with that object already picked.
     if inside

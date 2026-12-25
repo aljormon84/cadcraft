@@ -14,6 +14,7 @@ fn text_of(k: &EntityKind) -> Option<String> {
         // A multileader's text (one with a block instead has none, #1081).
         EntityKind::MLeader(m) => m.text.as_ref().map(|t| t.contents.replace("\\P", "\n")),
         EntityKind::Dimension(d) => Some(if d.text.is_empty() { "<>".into() } else { d.text.clone() }),
+        EntityKind::Tolerance(t) => Some(t.text.clone()),
         _ => None,
     }
 }
@@ -124,7 +125,8 @@ pub(crate) fn set_text(s: &mut Session, h: Handle, text: &str) -> Result<()> {
             d.text = if text == "<>" { String::new() } else { text.to_string() };
             d.block = None;
         }
-        _ => return Err(other("Select a text, mtext, multileader, attribute definition or dimension.")),
+        EntityKind::Tolerance(t) => t.text = text.to_string(),
+        _ => return Err(other("Select a text, mtext, multileader, attribute definition, dimension or tolerance.")),
     }
     set_kind(s, h, k)
 }

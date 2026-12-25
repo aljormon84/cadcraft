@@ -76,6 +76,14 @@ pub(super) fn array_at(app: &CadApp, w: Vec2, scale: f64) -> Option<Handle> {
     st.doc.array_params(st.doc.entity(h)?).is_some().then_some(h)
 }
 
+/// The geometric tolerance under world point `w` within the pick aperture, if any.
+pub(super) fn tolerance_at(app: &CadApp, w: Vec2, scale: f64) -> Option<Handle> {
+    let st = app.session.state().ok()?;
+    let aperture = app.session.settings.pickbox.max(1.0) * 1.5 / scale.max(1e-12);
+    let h = cadcraft_engine::select::pick_in(&st.doc, &st.edit_space(), st.viewport_frozen(), w, aperture)?;
+    matches!(st.doc.entity(h)?.kind, cadcraft_doc::EntityKind::Tolerance(_)).then_some(h)
+}
+
 #[cfg(test)]
 mod hatch_pick_tests {
     use cadcraft_engine::Session;

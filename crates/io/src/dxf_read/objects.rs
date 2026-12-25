@@ -323,6 +323,14 @@ impl<'a> Objects<'a> {
             let def = MLeaderStyle::default();
             let num = |code: i32, d: f64, min: f64| t.f(code).filter(|v| v.is_finite() && *v >= min).unwrap_or(d);
             let text_style = t.s(342).and_then(|sh| rx.styles.get(&sh.trim().to_ascii_uppercase()).cloned()).filter(|n| !n.is_empty());
+            let leader_type = t.i(173).map(|v| (v.clamp(0, 2)) as u8).unwrap_or(def.leader_type);
+            let content_type = match t.i(170) {
+                Some(0) => 0,
+                Some(1) => 2,
+                Some(2) => 1,
+                _ => def.content_type,
+            };
+            let block_name = t.s(344).as_ref().and_then(|sh| self.names.get(sh).cloned()).unwrap_or_default();
             let st = MLeaderStyle {
                 name: name.clone(),
                 arrow_size: num(44, def.arrow_size, 0.0),
@@ -331,6 +339,9 @@ impl<'a> Objects<'a> {
                 dogleg: num(43, def.dogleg, 0.0),
                 text_style: text_style.unwrap_or(def.text_style),
                 annotative: t.i(296).unwrap_or(0) != 0,
+                leader_type,
+                content_type,
+                block_name,
             };
             by_name.put(&mut d.mleader_styles, name, st);
         }

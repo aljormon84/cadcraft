@@ -360,7 +360,6 @@ impl NumRule {
 /// One editable style property.
 enum Field {
     Num(&'static str, &'static str, f64, NumRule),
-    Bool(&'static str, &'static str, bool),
     Choice(&'static str, &'static str, String, std::sync::Arc<[String]>),
 }
 
@@ -370,29 +369,221 @@ struct Style {
 }
 
 fn table_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
+    let t = Tokens::get();
     let Ok(d) = app.session.doc() else {
         no_drawing(ctx, "Table Style", open);
         return None;
     };
-    let mut styles: Vec<Style> = d
-        .table_styles
-        .iter()
-        .map(|s| Style {
-            name: s.name.clone(),
-            fields: vec![
-                Field::Num("textHeight", "Text height", s.text_height, NumRule::Positive),
-                Field::Num("margin", "Cell margin", s.margin, NumRule::NonNegative),
-                Field::Bool("title", "Title row", s.title),
-                Field::Bool("header", "Header row", s.header),
-            ],
-        })
-        .collect();
-    if styles.is_empty() {
-        let s = cadcraft_doc::TableStyle::default();
-        styles.push(Style { name: s.name, fields: Vec::new() });
-    }
     let current = d.header.str("CTABLESTYLE", "Standard");
-    style_manager(ctx, open, "Table Style", "tablestyle", &current, &styles)
+    let table_styles = if d.table_styles.is_empty() { vec![cadcraft_doc::TableStyle::default()] } else { d.table_styles.to_vec() };
+    let text_styles: Vec<String> = d.text_styles.iter().map(|s| s.name.clone()).collect();
+    let mut sel = temp::<String>(ctx, "tablestyle_sel").filter(|s| table_styles.iter().any(|x| x.name == *s)).unwrap_or_else(|| current.clone());
+    let mut new_name = temp::<String>(ctx, "tablestyle_new").unwrap_or_default();
+    let mut tab = temp::<usize>(ctx, "tablestyle_tab").unwrap_or(0);
+    let mut cs_sel = temp::<String>(ctx, "tablestyle_cs_sel").unwrap_or_else(|| "Data".to_string());
+    let mut action = None;
+
+    egui::Window::new(crate::tl!("Table Style")).id(egui::Id::unique("Table Style")).open(open).default_size(vec2(580.0, 360.0)).resizable(true).show(ctx, |ui| {
+        ui.label(RichText::new(crate::tf!("Current style: {current}", current = current)).color(t.text_dim));
+        ui.separator();
+        ui.columns(2, |cols| {
+            let [left, right] = cols else { return };
+            action = table_style_sidebar(left, &table_styles, &current, &mut sel, &mut new_name);
+            let Some(st) = table_styles.iter().find(|s| s.name == sel) else { return };
+            right.label(RichText::new(crate::tf!("Properties of {sel}", sel = sel)).strong());
+            right.horizontal(|ui| {
+                if ui.selectable_label(tab == 0, crate::tl!("General")).clicked() {
+                    tab = 0;
+                }
+                if ui.selectable_label(tab == 1, crate::tl!("Cell Styles")).clicked() {
+                    tab = 1;
+                }
+            });
+            right.separator();
+            let panel_action = if tab == 0 {
+                table_style_general(right, st)
+            } else {
+                table_style_cells(right, st, &text_styles, &mut cs_sel)
+            };
+            if action.is_none() {
+                action = panel_action;
+            }
+        });
+    });
+
+    set_temp(ctx, "tablestyle_sel", sel);
+    set_temp(ctx, "tablestyle_new", new_name);
+    set_temp(ctx, "tablestyle_tab", tab);
+    set_temp(ctx, "tablestyle_cs_sel", cs_sel);
+    action
+}
+
+fn table_style_sidebar(
+    left: &mut egui::Ui,
+    table_styles: &[cadcraft_doc::TableStyle],
+    current: &str,
+    sel: &mut String,
+    new_name: &mut String,
+) -> Action {
+    let mut action = None;
+    left.label(RichText::new(crate::tl!("Styles")).strong());
+    egui::ScrollArea::vertical().id_salt("tablestyle_list").max_height(200.0).auto_shrink([false, true]).show(left, |ui| {
+        for s in table_styles {
+            let mut label = RichText::new(&s.name);
+            if s.name.eq_ignore_ascii_case(current) {
+                label = label.strong();
+            }
+            if ui.selectable_label(s.name == *sel, label).clicked() {
+                *sel = s.name.clone();
+            }
+        }
+    });
+    if left.add_enabled(!sel.eq_ignore_ascii_case(current), egui::Button::new(crate::tl!("Set Current"))).clicked() {
+        action = Some(("tablestyle", json!({ "name": sel })));
+    }
+    left.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(new_name).hint_text(crate::tl!("New style name")).desired_width(120.0));
+        let name = new_name.trim().to_string();
+        let ok = !name.is_empty() && !table_styles.iter().any(|s| s.name.eq_ignore_ascii_case(&name));
+        if ui.add_enabled(ok, egui::Button::new(crate::tl!("New"))).clicked() {
+            action = Some(("tablestyle", json!({ "name": name, "current": false })));
+            *sel = name;
+            new_name.clear();
+        }
+    });
+    action
+}
+
+fn table_style_general(right: &mut egui::Ui, st: &cadcraft_doc::TableStyle) -> Action {
+    let mut action = None;
+    egui::Grid::new("tablestyle_gen_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
+        let lbl = ui.label(crate::tl!("Text height")).id;
+        if let Some(v) = num_field(ui, ("tablestyle", &st.name, "textHeight"), st.text_height, Some(lbl)).filter(|v| *v > 0.0) {
+            action = Some(("tablestyle", json!({ "name": st.name, "textHeight": v })));
+        }
+        ui.end_row();
+        let lbl = ui.label(crate::tl!("Cell margin")).id;
+        if let Some(v) = num_field(ui, ("tablestyle", &st.name, "margin"), st.margin, Some(lbl)).filter(|v| *v >= 0.0) {
+            action = Some(("tablestyle", json!({ "name": st.name, "margin": v })));
+        }
+        ui.end_row();
+        let mut title = st.title;
+        ui.label("");
+        if ui.checkbox(&mut title, crate::tl!("Title row")).changed() {
+            action = Some(("tablestyle", json!({ "name": st.name, "title": title })));
+        }
+        ui.end_row();
+        let mut header = st.header;
+        ui.label("");
+        if ui.checkbox(&mut header, crate::tl!("Header row")).changed() {
+            action = Some(("tablestyle", json!({ "name": st.name, "header": header })));
+        }
+        ui.end_row();
+    });
+    action
+}
+
+fn table_style_cells(right: &mut egui::Ui, st: &cadcraft_doc::TableStyle, text_styles: &[String], cs_sel: &mut String) -> Action {
+    let mut action = None;
+    let mut cs_names: Vec<String> = vec!["Data".into(), "Header".into(), "Title".into()];
+    for cs in &st.cell_styles {
+        if !cs_names.iter().any(|n| n.eq_ignore_ascii_case(&cs.name)) {
+            cs_names.push(cs.name.clone());
+        }
+    }
+    if !cs_names.iter().any(|n| n.eq_ignore_ascii_case(cs_sel)) {
+        *cs_sel = "Data".into();
+    }
+    right.horizontal(|ui| {
+        ui.label(crate::tl!("Cell style"));
+        egui::ComboBox::from_id_salt(("tablestyle", "cs_pick")).selected_text(cs_sel.as_str()).show_ui(ui, |ui| {
+            for n in &cs_names {
+                if ui.selectable_label(n.eq_ignore_ascii_case(cs_sel), n).clicked() {
+                    *cs_sel = n.clone();
+                }
+            }
+        });
+    });
+    let cs = st.cell_style(cs_sel);
+    egui::Grid::new("tablestyle_cs_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
+        ui.label(crate::tl!("Text style"));
+        let mut picked_ts = None;
+        egui::ComboBox::from_id_salt(("tablestyle", "cs_ts", cs_sel.as_str())).selected_text(&cs.text_style).show_ui(ui, |ui| {
+            for ts in text_styles {
+                if ui.selectable_label(ts == &cs.text_style, ts).clicked() && ts != &cs.text_style {
+                    picked_ts = Some(ts.clone());
+                }
+            }
+        });
+        if let Some(ts) = picked_ts {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "textStyle": ts })));
+        }
+        ui.end_row();
+
+        let lbl = ui.label(crate::tl!("Text height")).id;
+        if let Some(v) = num_field(ui, ("tablestyle", &st.name, &cs.name, "textHeight"), cs.text_height, Some(lbl)).filter(|v| *v > 0.0) {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "textHeight": v })));
+        }
+        ui.end_row();
+
+        let lbl = ui.label(crate::tl!("Horiz margin")).id;
+        if let Some(v) = num_field(ui, ("tablestyle", &st.name, &cs.name, "marginH"), cs.margin_h, Some(lbl)).filter(|v| *v >= 0.0) {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "marginH": v })));
+        }
+        ui.end_row();
+
+        let lbl = ui.label(crate::tl!("Vert margin")).id;
+        if let Some(v) = num_field(ui, ("tablestyle", &st.name, &cs.name, "marginV"), cs.margin_v, Some(lbl)).filter(|v| *v >= 0.0) {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "marginV": v })));
+        }
+        ui.end_row();
+
+        ui.label(crate::tl!("Alignment"));
+        let align_labels = ["TL", "TC", "TR", "ML", "MC", "MR", "BL", "BC", "BR"];
+        let cur_align_str = align_labels.get((cs.align.clamp(1, 9) - 1) as usize).copied().unwrap_or("ML");
+        let mut picked_align = None;
+        egui::ComboBox::from_id_salt(("tablestyle", "cs_align", cs_sel.as_str())).selected_text(cur_align_str).show_ui(ui, |ui| {
+            for (i, al) in align_labels.iter().enumerate() {
+                let val = (i + 1) as u8;
+                if ui.selectable_label(val == cs.align, *al).clicked() && val != cs.align {
+                    picked_align = Some(val);
+                }
+            }
+        });
+        if let Some(al) = picked_align {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "align": al })));
+        }
+        ui.end_row();
+
+        ui.label(crate::tl!("Number format"));
+        let formats = ["General", "Decimal", "Percent", "Text"];
+        let cur_fmt = match cs.format {
+            cadcraft_doc::CellFormat::General => "General",
+            cadcraft_doc::CellFormat::Decimal => "Decimal",
+            cadcraft_doc::CellFormat::Percent => "Percent",
+            cadcraft_doc::CellFormat::Text => "Text",
+        };
+        let mut picked_fmt = None;
+        egui::ComboBox::from_id_salt(("tablestyle", "cs_fmt", cs_sel.as_str())).selected_text(cur_fmt).show_ui(ui, |ui| {
+            for f in &formats {
+                if ui.selectable_label(*f == cur_fmt, *f).clicked() && *f != cur_fmt {
+                    picked_fmt = Some(*f);
+                }
+            }
+        });
+        if let Some(f) = picked_fmt {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "format": f.to_ascii_lowercase() })));
+        }
+        ui.end_row();
+
+        ui.label("");
+        let mut merge = cs.merge;
+        if ui.checkbox(&mut merge, crate::tl!("Merge across table")).changed() {
+            action = Some(("tablestyle.cellstyle", json!({ "style": st.name, "name": cs.name, "merge": merge })));
+        }
+        ui.end_row();
+    });
+    action
 }
 
 fn mleader_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
@@ -402,18 +593,34 @@ fn mleader_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Acti
     };
     // One list shared by every row: a copy per style multiplied the two counts.
     let text_styles: std::sync::Arc<[String]> = d.text_styles.iter().map(|s| s.name.clone()).collect();
+    let leader_types: std::sync::Arc<[String]> = ["Straight", "Spline", "None"].into_iter().map(str::to_string).collect();
+    let content_types: std::sync::Arc<[String]> = ["MText", "Block", "None"].into_iter().map(str::to_string).collect();
     let mut styles: Vec<Style> = d
         .mleader_styles
         .iter()
-        .map(|s| Style {
-            name: s.name.clone(),
-            fields: vec![
-                Field::Num("arrowSize", "Arrowhead size", s.arrow_size, NumRule::NonNegative),
-                Field::Num("textHeight", "Text height", s.text_height, NumRule::Positive),
-                Field::Num("landingGap", "Landing gap", s.landing_gap, NumRule::NonNegative),
-                Field::Num("dogleg", "Landing length", s.dogleg, NumRule::NonNegative),
-                Field::Choice("textStyle", "Text style", s.text_style.clone(), std::sync::Arc::clone(&text_styles)),
-            ],
+        .map(|s| {
+            let leader_choice = match s.leader_type {
+                0 => "None",
+                2 => "Spline",
+                _ => "Straight",
+            };
+            let content_choice = match s.content_type {
+                0 => "None",
+                2 => "Block",
+                _ => "MText",
+            };
+            Style {
+                name: s.name.clone(),
+                fields: vec![
+                    Field::Choice("leaderType", "Leader line type", leader_choice.to_string(), std::sync::Arc::clone(&leader_types)),
+                    Field::Choice("contentType", "Content type", content_choice.to_string(), std::sync::Arc::clone(&content_types)),
+                    Field::Num("arrowSize", "Arrowhead size", s.arrow_size, NumRule::NonNegative),
+                    Field::Num("textHeight", "Text height", s.text_height, NumRule::Positive),
+                    Field::Num("landingGap", "Landing gap", s.landing_gap, NumRule::NonNegative),
+                    Field::Num("dogleg", "Landing length", s.dogleg, NumRule::NonNegative),
+                    Field::Choice("textStyle", "Text style", s.text_style.clone(), std::sync::Arc::clone(&text_styles)),
+                ],
+            }
         })
         .collect();
     if styles.is_empty() {
@@ -499,14 +706,6 @@ fn style_manager(ctx: &egui::Context, open: &mut bool, title: &str, cmd: &'stati
                                 } else {
                                     None
                                 }
-                            }
-                            Field::Bool(key, label, v) => {
-                                ui.label("");
-                                let mut b = *v;
-                                ui.checkbox(&mut b, *label).changed().then(|| {
-                                    err_msg = None;
-                                    (*key, json!(b))
-                                })
                             }
                             Field::Choice(key, label, v, choices) => {
                                 ui.label(*label);

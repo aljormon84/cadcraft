@@ -57,8 +57,80 @@ pub(super) fn run_leader(s: &mut Session, p: &Value) -> Result<Value> {
     if pts.len() < 2 {
         return Err(bad("leader", "need 2+ points"));
     }
+    if p.get("tolerance").is_some() || p.get("block").is_some() || p.get("arrow").is_some() || p.get("spline").is_some() || p.get("style").is_some() {
+        return run_leader_extended(s, p, &pts);
+    }
     let hs = super::leader::json_leader(s, &pts, str_param(p, "text"))?;
     Ok(json!({ "handles": hs.iter().map(|h| h.hex()).collect::<Vec<_>>() }))
+}
+
+fn run_leader_extended(s: &mut Session, p: &Value, pts: &[Vec2]) -> Result<Value> {
+    let st = str_param(p, "style").map(str::to_string).unwrap_or_else(|| super::common::style(s));
+    let arrow = crate::cmd::bool_or(p, "arrow", true);
+    let spline = crate::cmd::bool_or(p, "spline", false);
+    let last = pts.last().copied().unwrap_or(Vec2::ZERO);
+    let tol_entity = if let Some(tol_val) = p.get("tolerance") {
+        let text = match tol_val {
+            Value::String(t) => t.chars().take(cadcraft_doc::MAX_FRAME_CHARS).collect(),
+            Value::Object(_) => crate::cmd::tolerance::frame_text(tol_val)?,
+            _ => return Err(bad("leader", "`tolerance` must be a frame string or parameter object")),
+        };
+        if cadcraft_doc::parse_frame(&text).iter().flatten().all(cadcraft_doc::compartment_is_empty) {
+            return Err(bad("leader", "the feature control frame is empty"));
+        }
+        let prev = pts.get(pts.len().saturating_sub(2)).copied().unwrap_or(last);
+        let insert_pt = if last.x - prev.x < 0.0 {
+            let probe = cadcraft_doc::Tolerance { insert: v3(last), dir: cadcraft_geom::Vec3::new(1.0, 0.0, 0.0), style: st.clone(), text: text.clone() };
+            let l = probe.layout(s.doc()?, &|txt, h| txt.chars().count() as f64 * h * 0.7);
+            last - Vec2::new((l.bounds.max.x - l.bounds.min.x).max(0.1), 0.0)
+        } else {
+            last
+        };
+        Some(cadcraft_doc::Tolerance { insert: v3(insert_pt), dir: cadcraft_geom::Vec3::new(1.0, 0.0, 0.0), style: st.clone(), text })
+    } else {
+        None
+    };
+    let block_name = if let Some(bn) = str_param(p, "block") {
+        if s.doc()?.block(bn).is_none() {
+            return Err(bad("leader", format!("no such block `{bn}`")));
+        }
+        Some(bn.to_string())
+    } else {
+        None
+    };
+    let h = s.add_entity(EntityKind::Leader(cadcraft_doc::Leader {
+        vertices: pts.iter().map(|q| v3(*q)).collect(),
+        arrow,
+        spline,
+        style: st,
+        overrides: s.doc().map(|d| d.dim_overrides()).unwrap_or_default(),
+    }))?;
+    let mut out = vec![h.hex()];
+    if let Some(t) = tol_entity {
+        out.push(s.add_entity(EntityKind::Tolerance(t))?.hex());
+    } else if let Some(bn) = block_name {
+        let ins = cadcraft_doc::Insert { block: bn, insert: v3(last), scale: cadcraft_geom::Vec3::new(1.0, 1.0, 1.0), ..Default::default() };
+        out.push(s.add_entity(EntityKind::Insert(ins))?.hex());
+    } else if let Some(txt) = str_param(p, "text").filter(|t| !t.is_empty()) {
+        let th = s.doc()?.dim_style(&super::common::style(s)).map(|d| d.text_height).unwrap_or(0.18);
+        out.push(
+            s.add_entity(EntityKind::MText(MText {
+                insert: v3(last),
+                height: th,
+                width: 0.0,
+                attach: 4,
+                rotation: 0.0,
+                style: "Standard".into(),
+                contents: txt.replace('\n', "\\P"),
+                line_spacing: 1.0,
+                line_spacing_exact: false,
+                columns: None,
+                background: None,
+            }))?
+            .hex(),
+        );
+    }
+    Ok(json!({ "handles": out }))
 }
 
 /// The MLEADER Options prompt being answered.
@@ -104,6 +176,34 @@ impl MLeaderM {
     pub(super) fn new(s: &Session) -> Self {
         let o = s.last_used.mleader;
         let max_points = o.max_points.clamp(2, MAX_LEADER_POINTS);
+        let cur_style = s
+            .doc()
+            .ok()
+            .and_then(|d| {
+                let cur = d.header.str("CMLEADERSTYLE", "Standard");
+                d.mleader_styles.iter().find(|m| m.name.eq_ignore_ascii_case(&cur)).or(d.mleader_styles.first()).cloned()
+            })
+            .unwrap_or_default();
+        let (leader_type, content, block, block_name) = if s.last_used.mleader == MLeaderOptions::default() {
+            let lt = match cur_style.leader_type {
+                0 => crate::LeaderType::None,
+                2 => crate::LeaderType::Spline,
+                _ => crate::LeaderType::Straight,
+            };
+            let (cnt, blk, bn) = match cur_style.content_type {
+                0 => (false, false, String::new()),
+                2 => (true, true, cur_style.block_name.clone()),
+                _ => (true, false, String::new()),
+            };
+            (lt, cnt, blk, bn)
+        } else {
+            (
+                o.leader_type,
+                o.content,
+                o.block && s.doc().is_ok_and(|d| d.block(&s.last_used.mleader_block).is_some()),
+                s.last_used.mleader_block.clone(),
+            )
+        };
         MLeaderM {
             order: o.order,
             pts: Vec::new(),
@@ -113,11 +213,10 @@ impl MLeaderM {
             max_points,
             angles: o.angles,
             landing: o.landing,
-            content: o.content,
-            leader_type: o.leader_type,
-            // Block content needs a block that still exists.
-            block: o.block && s.doc().is_ok_and(|d| d.block(&s.last_used.mleader_block).is_some()),
-            block_name: s.last_used.mleader_block.clone(),
+            content,
+            leader_type,
+            block,
+            block_name,
             block_center: o.block_center,
         }
     }

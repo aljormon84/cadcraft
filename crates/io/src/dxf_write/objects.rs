@@ -58,13 +58,20 @@ pub(super) fn mleader_style_obj(w: &mut W, s: &MLeaderStyle, h: &str, dict: &str
     w.s(330, dict);
     w.s(100, "AcDbMLeaderStyle");
     w.i(179, 2);
-    w.i(170, 2);
+    // DXF 170: ContentType (0 = None, 1 = Block, 2 = MText).
+    let dxf_content = match s.content_type {
+        0 => 0,
+        2 => 1,
+        _ => 2,
+    };
+    w.i(170, dxf_content);
     w.i(171, 1);
     w.i(172, 0);
     w.i(90, 2);
     w.f(40, 0.0);
     w.f(41, 0.0);
-    w.i(173, 1);
+    // DXF 173: LeaderLineType (0 = None, 1 = Straight, 2 = Spline).
+    w.i(173, i64::from(s.leader_type.min(2)));
     w.i(91, BYBLOCK);
     if let Some(lt) = byblock_ltype {
         w.s(340, lt);

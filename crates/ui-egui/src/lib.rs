@@ -44,6 +44,8 @@ pub mod framework;
 pub mod arraydlg;
 pub mod finddlg;
 pub mod hatchdlg;
+pub mod matchpropdlg;
+pub mod tolerancedlg;
 mod line_editor;
 mod mtext_editor;
 mod panel_state;
@@ -469,6 +471,10 @@ pub struct CadApp {
     rename_dlg: Option<renamedlg::State>,
     /// The Array dialog while open or picking ([`arraydlg`]).
     pub array_dlg: Option<arraydlg::ArrayDlgState>,
+    /// The Geometric Tolerance dialog while open ([`tolerancedlg`]).
+    pub tolerance_dlg: Option<tolerancedlg::ToleranceDlgState>,
+    /// The Match Properties Settings dialog while open ([`matchpropdlg`]).
+    pub matchprop_dlg: Option<matchpropdlg::MatchPropDlgState>,
     /// The Edit Attributes dialog ([`attedit`]).
     pub attedit: attedit::State,
     /// The Edit Block Definition dialog ([`bedit`]).
@@ -595,6 +601,8 @@ impl CadApp {
             hatch_dlg: None,
             rename_dlg: None,
             array_dlg: None,
+            tolerance_dlg: None,
+            matchprop_dlg: None,
             attedit: attedit::State::default(),
             bedit: bedit::State::default(),
             wblock: wblock::State::default(),
