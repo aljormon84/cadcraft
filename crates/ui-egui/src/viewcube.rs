@@ -88,15 +88,15 @@ struct ProjectedPatch {
     pts: [Pos2; 4],
 }
 
-/// A visible cube face projected onto the ViewCube overlay, subdivided into 9 clickable patches
-/// (1 center face + 4 edge strips + 4 corner quads).
+/// A visible cube face projected onto the ViewCube overlay, subdivided into a 3×3 orthogonal
+/// grid of 9 clickable patches (1 center face + 4 edge strips + 4 corner mini-cube faces).
 struct ProjectedFace {
     label: &'static str,
     cmd: &'static str,
     depth: f64,
     normal: Vec3,
     pts: [Pos2; 4],
-    inner_pts: [Pos2; 4],
+    grid_lines: [[Pos2; 2]; 4],
     patches: Vec<ProjectedPatch>,
     center: Pos2,
 }
@@ -173,11 +173,12 @@ fn project_faces(center: Pos2, cam: &Camera3d) -> Vec<ProjectedFace> {
             continue;
         }
         let pts = spec.corners.map(proj);
-        let inner_pts = [
-            proj(spec.normal - spec.u * BEVEL - spec.v * BEVEL),
-            proj(spec.normal + spec.u * BEVEL - spec.v * BEVEL),
-            proj(spec.normal + spec.u * BEVEL + spec.v * BEVEL),
-            proj(spec.normal - spec.u * BEVEL + spec.v * BEVEL),
+        // Orthogonal 3×3 dividing lines so every corner reads as a crisp mini-cube (no diagonals).
+        let grid_lines = [
+            [proj(spec.normal - spec.u * BEVEL - spec.v), proj(spec.normal - spec.u * BEVEL + spec.v)],
+            [proj(spec.normal + spec.u * BEVEL - spec.v), proj(spec.normal + spec.u * BEVEL + spec.v)],
+            [proj(spec.normal - spec.u - spec.v * BEVEL), proj(spec.normal + spec.u - spec.v * BEVEL)],
+            [proj(spec.normal - spec.u + spec.v * BEVEL), proj(spec.normal + spec.u + spec.v * BEVEL)],
         ];
         let mut patches = Vec::with_capacity(9);
         for &(su, u0, u1) in &bands {
@@ -195,7 +196,7 @@ fn project_faces(center: Pos2, cam: &Camera3d) -> Vec<ProjectedFace> {
         }
         let cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25;
         let cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25;
-        out.push(ProjectedFace { label: spec.label, cmd: spec.cmd, depth: facing, normal: spec.normal, pts, inner_pts, patches, center: pos2(cx, cy) });
+        out.push(ProjectedFace { label: spec.label, cmd: spec.cmd, depth: facing, normal: spec.normal, pts, grid_lines, patches, center: pos2(cx, cy) });
     }
     out.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     out
@@ -345,11 +346,16 @@ fn paint_cube(p: &egui::Painter, cam: &Camera3d, faces: &[ProjectedFace], hovere
         };
         p.add(Shape::convex_polygon(face.pts.to_vec(), fill, edge_stroke));
 
-        // Subtle bevel guides show clickable edges and corners on every visible face.
+        // Orthogonal 3×3 grid lines + subtle corner shading so each corner reads as a small cube.
         if face.depth > 0.20 {
-            p.add(Shape::closed_line(face.inner_pts.to_vec(), bevel_stroke));
-            for i in 0..4 {
-                p.line_segment([face.pts[i], face.inner_pts[i]], bevel_stroke);
+            let corner_tint = Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 16);
+            for patch in &face.patches {
+                if patch.key.iter().map(|v| v.abs()).sum::<i8>() == 3 {
+                    p.add(Shape::convex_polygon(patch.pts.to_vec(), corner_tint, Stroke::NONE));
+                }
+            }
+            for &[a, b] in &face.grid_lines {
+                p.line_segment([a, b], bevel_stroke);
             }
         }
 
