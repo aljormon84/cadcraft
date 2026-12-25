@@ -4,14 +4,14 @@
 
 Menu-breadth parity: a reference menu item counts as covered when a CADCraft command is registered under the same menu label. It measures breadth, not depth; see [target-app-parity.md](target-app-parity.md) for the weighted assessment.
 
-**Menu breadth: 383 / 491 items (78%)** · 597 registered commands.
+**Menu breadth: 384 / 491 items (78%)** · 598 registered commands.
 
 | Menu | Items | Covered | % |
 |---|---|---|---|
 | File | 22 | 13 | 59% |
 | Edit | 13 | 12 | 92% |
 | View | 75 | 69 | 92% |
-| Insert | 11 | 5 | 45% |
+| Insert | 11 | 6 | 55% |
 | Format | 27 | 27 | 100% |
 | Tools | 85 | 76 | 89% |
 | Draw | 87 | 82 | 94% |
@@ -20,7 +20,7 @@ Menu-breadth parity: a reference menu item counts as covered when a CADCraft com
 | Window | 22 | 3 | 14% |
 | Help | 8 | 0 | 0% |
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 383 yes, 108 no (window 27, os 6, engine-gap 75), 0 partial, 0 unknown.**
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 384 yes, 107 no (window 27, os 6, engine-gap 74), 0 partial, 0 unknown.**
 
 A covered item is `headless: yes`: the command that covers it is in the engine registry that `cadcraft-cli` and the MCP server load. An item not covered carries its hand mark from `HEADLESS` in `xtask/src/parity.rs`, or `unknown`.
 
@@ -45,7 +45,6 @@ A covered item is `headless: yes`: the command that covers it is in the engine r
 - Insert > PDF Underlay...: headless: no, reach: engine-gap (the underlay could be inserted by a command)
 - Insert > Raster Image Reference...: headless: no, reach: engine-gap (the reference could be inserted by a command)
 - Insert > Field...: headless: no, reach: engine-gap (fields could be inserted by a command)
-- Insert > Layout > Layout from Template...: headless: no, reach: engine-gap (layouts could be created by a command)
 - Insert > ACIS File...: headless: no, reach: engine-gap (the import could be a command)
 - Insert > Drawing Exchange Binary...: headless: no, reach: engine-gap (the import could be a command)
 - Tools > Spelling: headless: no, reach: engine-gap (a spell check could be a command)
