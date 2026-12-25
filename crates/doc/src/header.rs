@@ -120,6 +120,44 @@ impl Header {
         self.set(name, HVal::Str(v.into()));
     }
 
+    pub fn view_dir(&self) -> Vec3 {
+        self.point("VIEWDIR").filter(|v| v.len() > 1e-6).unwrap_or(Vec3::Z).normalized()
+    }
+
+    pub fn set_view_dir(&mut self, dir: Vec3) {
+        if dir.is_finite() && dir.len() > 1e-6 {
+            self.set("VIEWDIR", HVal::Point(dir.normalized()));
+        }
+    }
+
+    pub fn target(&self) -> Vec3 {
+        self.point("TARGET").unwrap_or(Vec3::ZERO)
+    }
+
+    pub fn set_target(&mut self, target: Vec3) {
+        if target.is_finite() {
+            self.set("TARGET", HVal::Point(target));
+        }
+    }
+
+    pub fn visual_style(&self) -> String {
+        self.str("VSCURRENT", "2dWireframe")
+    }
+
+    pub fn set_visual_style(&mut self, style: &str) {
+        self.set_str("VSCURRENT", style);
+    }
+
+    pub fn elevation(&self) -> f64 {
+        self.f64("ELEVATION", 0.0)
+    }
+
+    pub fn set_elevation(&mut self, elev: f64) {
+        if elev.is_finite() {
+            self.set_f64("ELEVATION", elev);
+        }
+    }
+
     fn common() -> Header {
         let mut h = Header::default();
         h.set_str("ACADVER", "AC1032");

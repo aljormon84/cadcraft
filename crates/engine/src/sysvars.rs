@@ -97,6 +97,9 @@ const SESSION_VARS: &[&str] = &[
     "DIMASO",
     "TEXTEVAL",
     "POPUPS",
+    "VIEWDIR",
+    "TARGET",
+    "VSCURRENT",
 ];
 
 /// The DIMASSOC mode DIMASO turned off, kept in the drawing's header so undo restores it.
@@ -300,6 +303,15 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         }
         // The view twist (DVIEW TWist), in degrees counterclockwise.
         "VIEWTWIST" => json!(s.state().ok()?.view().twist.to_degrees()),
+        "VIEWDIR" => {
+            let p = s.doc().ok()?.header.view_dir();
+            json!([p.x, p.y, p.z])
+        }
+        "TARGET" => {
+            let p = s.doc().ok()?.header.target();
+            json!([p.x, p.y, p.z])
+        }
+        "VSCURRENT" => json!(s.doc().ok()?.header.visual_style()),
         "EXTMIN" | "EXTMAX" => {
             let d = s.doc().ok()?;
             let e = d.extents(&s.space());
@@ -601,6 +613,19 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
             set_header_if_changed(s, &n, HVal::Int(i))?;
         }
         "CONSTRAINTINFER" => s.doc_mut()?.parametric.settings.infer = as_bool(v).ok_or_else(bad)?,
+        "VIEWDIR" => {
+            let pt = as_vec3(v).filter(|p| p.len() > 1e-6).ok_or_else(bad)?;
+            set_header_if_changed(s, "VIEWDIR", HVal::Point(pt.normalized()))?;
+        }
+        "TARGET" => {
+            let pt = as_vec3(v).ok_or_else(bad)?;
+            set_header_if_changed(s, "TARGET", HVal::Point(pt))?;
+        }
+        "VSCURRENT" => {
+            let style = v.as_str().ok_or_else(bad)?;
+            let canonical = canonical_visual_style(style).ok_or_else(bad)?;
+            set_header_if_changed(s, "VSCURRENT", HVal::Str(canonical.into()))?;
+        }
         _ => {
             if let Some(r) = table::set(s, &n, v) {
                 return r;
@@ -685,4 +710,40 @@ pub fn list(s: &Session) -> Value {
     }
     table::list(s, &mut m);
     Value::Object(m)
+}
+
+pub fn canonical_visual_style(s: &str) -> Option<&'static str> {
+    let lower = s.trim().to_ascii_lowercase().replace([' ', '-', '_'], "");
+    match lower.as_str() {
+        "2dwireframe" | "2d" => Some("2dWireframe"),
+        "wireframe" | "w" => Some("Wireframe"),
+        "hidden" | "h" => Some("Hidden"),
+        "realistic" | "r" => Some("Realistic"),
+        "conceptual" | "c" => Some("Conceptual"),
+        "shaded" | "s" => Some("Shaded"),
+        "shadedwithedges" | "shadededges" | "edges" | "e" => Some("Shaded with Edges"),
+        "shadesofgray" | "shades" | "gray" | "g" => Some("Shades of Gray"),
+        "sketchy" | "k" => Some("Sketchy"),
+        "xray" | "x" => Some("X-Ray"),
+        _ => None,
+    }
+}
+
+fn as_vec3(v: &Value) -> Option<cadcraft_geom::Vec3> {
+    match v {
+        Value::Array(a) => {
+            let x = a.first()?.as_f64()?;
+            let y = a.get(1)?.as_f64()?;
+            let z = a.get(2).and_then(Value::as_f64).unwrap_or(0.0);
+            if x.is_finite() && y.is_finite() && z.is_finite() { Some(cadcraft_geom::Vec3::new(x, y, z)) } else { None }
+        }
+        Value::String(s) => {
+            let parts: Vec<&str> = s.split(',').map(str::trim).collect();
+            let x: f64 = parts.first()?.parse().ok()?;
+            let y: f64 = parts.get(1)?.parse().ok()?;
+            let z: f64 = parts.get(2).and_then(|p| p.parse().ok()).unwrap_or(0.0);
+            if x.is_finite() && y.is_finite() && z.is_finite() { Some(cadcraft_geom::Vec3::new(x, y, z)) } else { None }
+        }
+        _ => None,
+    }
 }

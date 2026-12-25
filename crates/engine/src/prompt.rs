@@ -26,6 +26,19 @@ impl Accept {
     pub const SELECT: Accept = Accept { point: true, number: false, text: false, select: true, enter: true };
 }
 
+impl std::ops::BitOr for Accept {
+    type Output = Accept;
+    fn bitor(self, rhs: Accept) -> Accept {
+        Accept {
+            point: self.point || rhs.point,
+            number: self.number || rhs.number,
+            text: self.text || rhs.text,
+            select: self.select || rhs.select,
+            enter: self.enter || rhs.enter,
+        }
+    }
+}
+
 /// Prompts that ask for one of their keywords, which AutoCAD 2024 writes without "or" before them:
 /// "Enter an option [?/Make/Set/…]:", "Enter layout option [Copy/Delete/…/?] <set>:", "New color
 /// [Truecolor/COlorbook] <BYLAYER>:". A prompt asking for something else besides its keywords has

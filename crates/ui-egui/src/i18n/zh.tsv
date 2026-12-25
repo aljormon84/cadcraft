@@ -1568,3 +1568,63 @@ menu	View	视图
 	Clip Image	剪裁图像
 	Image	图像
 	MPolygon	多边形填充
+	2D Wireframe	二维线框
+	3D Align	三维对齐
+	3D Array	三维阵列
+	3D Mirror	三维镜像
+	3D Modeling	三维建模
+	3D Move	三维移动
+	3D Rotate	三维旋转
+	3D Views	三维视图
+	Adjust Distance	调整距离
+	Back	后视
+	Bottom	仰视
+	Camera	相机
+	Conceptual	概念
+	Constrained Orbit	受约束的动态观察
+	Convert to Solid	转换为实体
+	Convert to Surface	转换为曲面
+	Current UCS	当前 UCS
+	Extract Edges	提取边
+	Extract Isolines	提取素线
+	Face	面
+	Free Orbit	自由动态观察
+	Front	主视
+	Hidden	消隐
+	Hide	消隐
+	Interference Checking	干涉检查
+	Lights	光源
+	Meshes	网格
+	Meshes, Edge Surface	边界曲面
+	Meshes, Revolved Surface	旋转曲面
+	Meshes, Ruled Surface	直纹曲面
+	Meshes, Tabulated Surface	平移曲面
+	NE Isometric	东北等轴测
+	NW Isometric	西北等轴测
+	Named UCS	命名 UCS
+	Named UCS...	命名 UCS...
+	Plan View	平面视图
+	Polysolid	多段体
+	Properties...	特性...
+	Realistic	真实
+	SE Isometric	东南等轴测
+	SW Isometric	西南等轴测
+	Section Plane	截面平面
+	Settings	设置
+	Shaded	着色
+	Shaded with Edges	带边缘着色
+	Shades of Gray	灰度
+	Sketchy	草图
+	Slice	剖切
+	Smooth Mesh	平滑网格
+	Swivel	回旋
+	Thicken	加厚
+	Top	俯视
+	UCS Icon On	UCS 图标开
+	Viewpoint	视点
+	Visual Styles	视觉样式
+	Wedge	楔体
+	Wireframe	线框
+	World UCS	世界 UCS
+	X-Ray	X 射线
+	Z Axis Vector	Z 轴矢量

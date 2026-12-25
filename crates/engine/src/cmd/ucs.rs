@@ -6,12 +6,12 @@
 //! UCS out of the XY plane, which CADCraft doesn't draw in yet; they say so. A UCS change is part
 //! of the command's undo step, as an edit is.
 
-use cadcraft_doc::{Drawing, EntityKind, Space, Ucs};
+use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Ucs};
 use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Value, json};
 
 use super::utility::num_text;
-use super::{CommandSpec, bad, str_param};
+use super::{CommandSpec, bad, f64_or, str_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::ucs::{UcsFrame, named};
 use crate::{EngineError, Result, Session};
@@ -43,10 +43,26 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("ucs.world", "World", |s, p| run_ucs(s, &with_option(p, "world")))
             .menu(&["Tools", "New UCS", "World"])
             .params("{} (the World UCS)"),
+        CommandSpec::new("ucs.previous", "Previous", |s, p| run_ucs(s, &with_option(p, "previous")))
+            .menu(&["Tools", "New UCS", "Previous"])
+            .params("{} (restores the previous UCS)"),
+        CommandSpec::new("ucs.face", "Face", run_ucs_face)
+            .menu(&["Tools", "New UCS", "Face"])
+            .alias(&["ucsface"])
+            .params("{handle?: hex, point?: [x,y,z]}")
+            .interactive(|_| Ok(Box::new(UcsFaceM))),
+        CommandSpec::new("ucs.object", "Object", |s, p| run_ucs(s, &with_option(p, "object")))
+            .menu(&["Tools", "New UCS", "Object"])
+            .params("{handle, at?: [x,y]}")
+            .interactive(|_| Ok(Box::new(UcsM::starting(Stage::Object)))),
         CommandSpec::new("ucs.origin", "Origin", |s, p| run_ucs(s, &with_option(p, "origin")))
             .menu(&["Tools", "New UCS", "Origin"])
             .params("{origin: [x,y(,z)]} (moves the UCS, keeping its axes)")
             .interactive(|_| Ok(Box::new(UcsM::starting(Stage::OriginOnly)))),
+        CommandSpec::new("ucs.zaxis", "Z Axis Vector", run_ucs_zaxis)
+            .menu(&["Tools", "New UCS", "Z Axis Vector"])
+            .params("{origin?: [x,y[,z]], zAxis: [x,y[,z]]}")
+            .interactive(|_| Ok(Box::new(UcsZAxisM::default()))),
         CommandSpec::new("ucs.3point", "3 Point", |s, p| run_ucs(s, &with_option(p, "origin")))
             .menu(&["Tools", "New UCS", "3 Point"])
             .params("{origin, xPoint?, xyPoint?} (as `ucs` origin)")
@@ -54,10 +70,39 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("ucs.view", "View", |s, p| run_ucs(s, &with_option(p, "view")))
             .menu(&["Tools", "New UCS", "View"])
             .params("{} (XY plane square to the view, X along the screen's horizontal so it follows the view twist, origin kept)"),
+        CommandSpec::new("ucs.x", "X", |s, p| run_ucs_rotate_axis(s, 'x', p))
+            .menu(&["Tools", "New UCS", "X"])
+            .params("{angle?: degrees}")
+            .interactive(|_| Ok(Box::new(UcsRotateAxisM { axis: 'x' }))),
+        CommandSpec::new("ucs.y", "Y", |s, p| run_ucs_rotate_axis(s, 'y', p))
+            .menu(&["Tools", "New UCS", "Y"])
+            .params("{angle?: degrees}")
+            .interactive(|_| Ok(Box::new(UcsRotateAxisM { axis: 'y' }))),
         CommandSpec::new("ucs.z", "Z", |s, p| run_ucs(s, &with_option(p, "z")))
             .menu(&["Tools", "New UCS", "Z"])
             .params("{angle?} (degrees counterclockwise about Z, default UCSAXISANG)")
             .interactive(|_| Ok(Box::new(UcsM::starting(Stage::ZAngle)))),
+        CommandSpec::new("ucsman", "Named UCS...", run_ucsman)
+            .menu(&["Tools", "Named UCS..."])
+            .params("{} → {ucss: [name]}"),
+        CommandSpec::new("plan", "Plan View", run_plan)
+            .params("{mode?: \"current\"|\"world\"|\"ucs\", name?: string}")
+            .interactive(|_| Ok(Box::new(PlanM::default()))),
+        CommandSpec::new("plan.current", "Current UCS", |s, _| run_plan_mode(s, "current"))
+            .menu(&["View", "3D Views", "Plan View", "Current UCS"]),
+        CommandSpec::new("plan.world", "World UCS", |s, _| run_plan_mode(s, "world"))
+            .menu(&["View", "3D Views", "Plan View", "World UCS"]),
+        CommandSpec::new("plan.named", "Named UCS", run_plan_named)
+            .menu(&["View", "3D Views", "Plan View", "Named UCS"])
+            .params("{name: string}"),
+        CommandSpec::new("elevation", "Elevation", run_elevation)
+            .params("{elevation?: number, thickness?: number}")
+            .interactive(|s| Ok(Box::new(ElevationM::new(s)))),
+        CommandSpec::new("transparency", "Transparency", run_transparency)
+            .menu(&["Format", "Transparency"])
+            .alias(&["cetransparency"])
+            .params("{value?: number | \"ByLayer\" | \"ByBlock\"}")
+            .interactive(|s| Ok(Box::new(TransparencyM::new(s)))),
         CommandSpec::new("ucsicon", "UCS Icon", run_ucsicon)
             .params("{on?: bool, origin?: bool} (UCSICON: the icon shown, and at the UCS origin when that is on screen) → {on, origin}")
             // Undoable like SETVAR: UCSICON lives in the drawing, so without a step of its own an
@@ -745,6 +790,432 @@ impl Interactive for UcsIconM {
             }
             Input::Enter | Input::Cancel => Ok(Step::Done),
             _ => Err(other("Requires an option keyword.")),
+        }
+    }
+}
+
+// ---------------- 3D UCS, PLAN, ELEVATION & TRANSPARENCY ----------------
+
+fn run_ucs_zaxis(s: &mut Session, p: &Value) -> Result<Value> {
+    let origin = point3_param("ucs", p, "origin")?.unwrap_or(Vec3::ZERO);
+    let pz = point3_param("ucs", p, "zAxis")?.ok_or_else(|| bad("ucs", "`zAxis` point on positive Z axis required"))?;
+    let z_raw = pz - origin;
+    if z_raw.len() < 1e-9 {
+        return Err(bad("ucs", "Z-axis point must be distinct from origin"));
+    }
+    let z_axis = z_raw.normalized();
+    let ax = if z_axis.x.abs() < (1.0 / 64.0) && z_axis.y.abs() < (1.0 / 64.0) {
+        Vec3::Y.cross(z_axis)
+    } else {
+        Vec3::Z.cross(z_axis)
+    };
+    let x_axis = ax.normalized();
+    let y_axis = z_axis.cross(x_axis);
+    let frame = UcsFrame::new(origin, x_axis, y_axis).ok_or_else(|| bad("ucs", "invalid Z axis"))?;
+    s.set_ucs(frame, "")?;
+    Ok(json!({ "origin": [origin.x, origin.y, origin.z] }))
+}
+
+fn run_ucs_rotate_axis(s: &mut Session, axis: char, p: &Value) -> Result<Value> {
+    let angle = f64_or(p, "angle", 0.0);
+    let rad = angle.to_radians();
+    let (sin, cos) = rad.sin_cos();
+    let cur = s.ucs();
+    let z = cur.z();
+    let (x, y) = match axis {
+        'x' | 'X' => (cur.x, cur.y * cos + z * sin),
+        'y' | 'Y' => (cur.x * cos - z * sin, cur.y),
+        _ => (cur.x * cos + cur.y * sin, cur.y * cos - cur.x * sin),
+    };
+    let frame = UcsFrame::new(cur.origin, x, y).ok_or_else(|| bad("ucs", "invalid rotation"))?;
+    s.set_ucs(frame, "")?;
+    Ok(json!({ "rotated": axis.to_string(), "angle": angle }))
+}
+
+fn run_ucs_face(s: &mut Session, p: &Value) -> Result<Value> {
+    let handle = p.get("handle").and_then(Value::as_str);
+    let pt = point3_param("ucs", p, "point")?;
+
+    let doc = s.doc()?;
+    let target = if let Some(h_str) = handle {
+        let h = Handle::parse_hex(h_str).ok_or_else(|| bad("ucs", "invalid handle"))?;
+        doc.entity(h).cloned().ok_or_else(|| bad("ucs", "entity not found"))?
+    } else if let Some(pt) = pt {
+        doc.model
+            .iter()
+            .find(|e| match &e.kind {
+                EntityKind::Face3d(f) => f.corners.iter().any(|c| (*c - pt).len() < 5.0),
+                EntityKind::Solid(sol) | EntityKind::Trace(sol) => sol.corners.iter().any(|c| (*c - pt).len() < 5.0),
+                _ => false,
+            })
+            .cloned()
+            .ok_or_else(|| bad("ucs", "no 3D face found near point"))?
+    } else {
+        doc.model
+            .iter()
+            .find(|e| matches!(e.kind, EntityKind::Face3d(_)))
+            .cloned()
+            .ok_or_else(|| bad("ucs", "specify `handle` or `point` of face"))?
+    };
+
+    let corners = match &target.kind {
+        EntityKind::Face3d(f) => f.corners,
+        EntityKind::Solid(sol) | EntityKind::Trace(sol) => sol.corners,
+        _ => return Err(bad("ucs", "selected entity is not a 3D face")),
+    };
+    let [p0, p1, p2, _] = corners;
+    let vx = p1 - p0;
+    let normal = vx.cross(p2 - p0);
+    if vx.len() < 1e-9 || normal.len() < 1e-9 {
+        return Err(bad("ucs", "face is degenerate"));
+    }
+    let x_axis = vx.normalized();
+    let z_axis = normal.normalized();
+    let y_axis = z_axis.cross(x_axis).normalized();
+    let frame = UcsFrame::new(p0, x_axis, y_axis).ok_or_else(|| bad("ucs", "face is degenerate"))?;
+    s.set_ucs(frame, "")?;
+    s.echo("UCS aligned to selected face.");
+    Ok(json!({
+        "origin": [p0.x, p0.y, p0.z],
+        "xAxis": [x_axis.x, x_axis.y, x_axis.z],
+        "yAxis": [y_axis.x, y_axis.y, y_axis.z],
+    }))
+}
+
+fn run_ucsman(s: &mut Session, _p: &Value) -> Result<Value> {
+    let names: Vec<String> = s.doc()?.ucss.iter().map(|u| u.name.clone()).collect();
+    if names.is_empty() {
+        s.echo("No named coordinate systems defined.");
+    } else {
+        s.echo(format!("Named UCSs: {}", names.join(", ")));
+    }
+    Ok(json!({ "ucss": names }))
+}
+
+fn run_plan_mode(s: &mut Session, mode: &str) -> Result<Value> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "world" | "w" => {
+            s.doc_mut()?.header.set_view_dir(Vec3::Z);
+            s.touch();
+            s.echo("Regenerating model (WCS plan view).");
+            Ok(json!({ "plan": "world" }))
+        }
+        "current" | "c" => {
+            let z = s.ucs().z();
+            s.doc_mut()?.header.set_view_dir(z);
+            s.touch();
+            s.echo("Regenerating model (Current UCS plan view).");
+            Ok(json!({ "plan": "current" }))
+        }
+        _ => Err(bad("plan", "unknown option")),
+    }
+}
+
+fn run_plan_named(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = str_param(p, "name").ok_or_else(|| bad("plan", "`name` required"))?;
+    let (frame, found_name) = named(s.doc()?, name).ok_or_else(|| bad("plan", format!("UCS \"{name}\" not found")))?;
+    s.doc_mut()?.header.set_view_dir(frame.z());
+    s.touch();
+    s.echo(format!("Regenerating model (UCS \"{found_name}\" plan view)."));
+    Ok(json!({ "plan": found_name }))
+}
+
+fn run_plan(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some(name) = str_param(p, "name") {
+        return run_plan_named(s, &json!({ "name": name }));
+    }
+    let mode = str_param(p, "mode").unwrap_or("current");
+    run_plan_mode(s, mode)
+}
+
+fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
+    let elev = p.get("elevation").and_then(Value::as_f64).filter(|v| v.is_finite());
+    let thick = p.get("thickness").and_then(Value::as_f64).filter(|v| v.is_finite());
+    let d = s.doc_mut()?;
+    if let Some(e) = elev {
+        d.header.set_f64("ELEVATION", e);
+    }
+    if let Some(t) = thick {
+        d.header.set_f64("THICKNESS", t);
+    }
+    s.touch();
+    Ok(json!({
+        "elevation": s.doc()?.header.f64("ELEVATION", 0.0),
+        "thickness": s.doc()?.header.f64("THICKNESS", 0.0),
+    }))
+}
+
+fn run_transparency(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some(v) = p.get("value") {
+        let val_str = match v {
+            Value::String(str_val) => {
+                let lower = str_val.trim().to_ascii_lowercase();
+                if lower == "bylayer" {
+                    "ByLayer".to_string()
+                } else if lower == "byblock" {
+                    "ByBlock".to_string()
+                } else if let Ok(num) = str_val.trim().trim_end_matches('%').parse::<u8>() {
+                    if num > 90 {
+                        return Err(bad("transparency", "transparency must be between 0 and 90"));
+                    }
+                    format!("{num}")
+                } else {
+                    return Err(bad("transparency", "invalid transparency value (use ByLayer, ByBlock, or 0-90)"));
+                }
+            }
+            Value::Number(num) => match num.as_u64() {
+                Some(n) if n <= 90 => format!("{n}"),
+                _ => return Err(bad("transparency", "transparency must be an integer 0-90")),
+            },
+            _ => return Err(bad("transparency", "invalid transparency parameter")),
+        };
+        s.doc_mut()?.header.set_str("CETRANSPARENCY", &val_str);
+        s.echo(format!("CETRANSPARENCY set to {val_str}"));
+        return Ok(json!({ "value": val_str }));
+    }
+
+    let cur = s.doc()?.header.str("CETRANSPARENCY", "ByLayer");
+    Ok(json!({ "value": cur }))
+}
+
+#[derive(Default)]
+struct UcsZAxisM {
+    origin: Option<Vec3>,
+}
+
+impl Interactive for UcsZAxisM {
+    fn name(&self) -> &'static str {
+        "UCS ZAxis"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if self.origin.is_none() {
+            Prompt::new("Specify new origin point", Accept::POINT).default("0,0,0")
+        } else {
+            Prompt::new("Specify point on positive portion of Z-axis", Accept::POINT)
+        }
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match (self.origin, i) {
+            (None, Input::Point(p)) => {
+                self.origin = Some(on_plane(s, p));
+                Ok(Step::Continue)
+            }
+            (None, Input::Enter) => {
+                self.origin = Some(Vec3::ZERO);
+                Ok(Step::Continue)
+            }
+            (Some(origin), Input::Point(pz)) => {
+                run_ucs_zaxis(s, &json!({ "origin": [origin.x, origin.y, origin.z], "zAxis": [pz.x, pz.y, 1.0] }))?;
+                Ok(Step::Done)
+            }
+            (_, Input::Cancel) => Ok(Step::Cancel),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
+struct UcsRotateAxisM {
+    axis: char,
+}
+
+impl Interactive for UcsRotateAxisM {
+    fn name(&self) -> &'static str {
+        "UCS Rotate"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new(format!("Specify rotation angle about {} axis", self.axis.to_ascii_uppercase()), Accept::NUMBER).default("0")
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Text(t) => {
+                let ang: f64 = t.trim().parse().unwrap_or(0.0);
+                run_ucs_rotate_axis(s, self.axis, &json!({ "angle": ang }))?;
+                Ok(Step::Done)
+            }
+            Input::Enter => {
+                run_ucs_rotate_axis(s, self.axis, &json!({ "angle": 0.0 }))?;
+                Ok(Step::Done)
+            }
+            Input::Cancel => Ok(Step::Cancel),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
+struct UcsFaceM;
+
+impl Interactive for UcsFaceM {
+    fn name(&self) -> &'static str {
+        "UCS"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Select face of 3D object", Accept::POINT)
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Point(p) => {
+                run_ucs_face(s, &json!({ "point": [p.x, p.y, 0.0] }))?;
+                Ok(Step::Done)
+            }
+            Input::Text(t) => {
+                if let Some(h) = Handle::parse_hex(t.trim()) {
+                    run_ucs_face(s, &json!({ "handle": h.hex() }))?;
+                }
+                Ok(Step::Done)
+            }
+            Input::Enter | Input::Cancel => Ok(Step::Done),
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
+#[derive(Default)]
+enum PlanStep {
+    #[default]
+    Mode,
+    Named,
+}
+
+#[derive(Default)]
+struct PlanM {
+    step: PlanStep,
+}
+
+impl Interactive for PlanM {
+    fn name(&self) -> &'static str {
+        "PLAN"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.step {
+            PlanStep::Mode => Prompt::new("Enter an option", Accept::TEXT).kw(&["Current ucs", "Ucs", "World"]).default("Current ucs"),
+            PlanStep::Named => Prompt::new("Enter name of UCS", Accept::TEXT),
+        }
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match std::mem::take(&mut self.step) {
+            PlanStep::Mode => match i {
+                Input::Enter => {
+                    run_plan_mode(s, "current")?;
+                    Ok(Step::Done)
+                }
+                Input::Keyword(k) | Input::Text(k) => match k.trim().to_ascii_lowercase().as_str() {
+                    "world" | "w" => {
+                        run_plan_mode(s, "world")?;
+                        Ok(Step::Done)
+                    }
+                    "current ucs" | "current" | "c" => {
+                        run_plan_mode(s, "current")?;
+                        Ok(Step::Done)
+                    }
+                    "ucs" | "u" => {
+                        self.step = PlanStep::Named;
+                        Ok(Step::Continue)
+                    }
+                    _ => Ok(Step::Done),
+                },
+                Input::Cancel => Ok(Step::Cancel),
+                _ => Ok(Step::Continue),
+            },
+            PlanStep::Named => match i {
+                Input::Text(t) => {
+                    run_plan_named(s, &json!({ "name": t }))?;
+                    Ok(Step::Done)
+                }
+                _ => Ok(Step::Done),
+            },
+        }
+    }
+}
+
+enum ElevationStep {
+    Elevation,
+    Thickness(f64),
+}
+
+struct ElevationM {
+    step: ElevationStep,
+    cur_elev: f64,
+    cur_thick: f64,
+}
+
+impl ElevationM {
+    fn new(s: &Session) -> Self {
+        let (cur_elev, cur_thick) = match s.doc() {
+            Ok(d) => (d.header.f64("ELEVATION", 0.0), d.header.f64("THICKNESS", 0.0)),
+            Err(_) => (0.0, 0.0),
+        };
+        Self { step: ElevationStep::Elevation, cur_elev, cur_thick }
+    }
+}
+
+impl Interactive for ElevationM {
+    fn name(&self) -> &'static str {
+        "ELEVATION"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        match self.step {
+            ElevationStep::Elevation => Prompt::new("Specify new default elevation", Accept::NUMBER).default(format!("{:.4}", self.cur_elev)),
+            ElevationStep::Thickness(_) => Prompt::new("Specify new default thickness", Accept::NUMBER).default(format!("{:.4}", self.cur_thick)),
+        }
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if i == Input::Cancel {
+            return Ok(Step::Cancel);
+        }
+        match std::mem::replace(&mut self.step, ElevationStep::Elevation) {
+            ElevationStep::Elevation => {
+                let elev = match i {
+                    Input::Text(t) => t.trim().parse::<f64>().unwrap_or(self.cur_elev),
+                    _ => self.cur_elev,
+                };
+                self.step = ElevationStep::Thickness(elev);
+                Ok(Step::Continue)
+            }
+            ElevationStep::Thickness(elev) => {
+                let thick = match i {
+                    Input::Text(t) => t.trim().parse::<f64>().unwrap_or(self.cur_thick),
+                    _ => self.cur_thick,
+                };
+                run_elevation(s, &json!({ "elevation": elev, "thickness": thick }))?;
+                Ok(Step::Done)
+            }
+        }
+    }
+}
+
+struct TransparencyM {
+    cur_val: String,
+}
+
+impl TransparencyM {
+    fn new(s: &Session) -> Self {
+        let cur_val = s.doc().map(|d| d.header.str("CETRANSPARENCY", "ByLayer")).unwrap_or_else(|_| "ByLayer".into());
+        Self { cur_val }
+    }
+}
+
+impl Interactive for TransparencyM {
+    fn name(&self) -> &'static str {
+        "CETRANSPARENCY"
+    }
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Enter new value for CETRANSPARENCY", Accept::TEXT).kw(&["ByLayer", "ByBlock"]).default(&self.cur_val)
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Keyword(k) => {
+                run_transparency(s, &json!({ "value": k }))?;
+                Ok(Step::Done)
+            }
+            Input::Text(t) => {
+                let trimmed = t.trim();
+                if !trimmed.is_empty() {
+                    run_transparency(s, &json!({ "value": trimmed }))?;
+                }
+                Ok(Step::Done)
+            }
+            Input::Enter | Input::Cancel => Ok(Step::Done),
+            _ => Ok(Step::Continue),
         }
     }
 }

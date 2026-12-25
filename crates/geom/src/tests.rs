@@ -632,3 +632,31 @@ fn polyline_analytical_moments_circle_semicircle_flat_bulge_and_far_origin() {
     let cy_zero = fm_zero.mx / fm_zero.area;
     assert!((cx_zero - far_shift.x).abs() < 1e-5 && (cy_zero - far_shift.y).abs() < 1e-5);
 }
+
+#[test]
+fn mat4_3d_transformations() {
+    let p = Vec3::new(1.0, 2.0, 3.0);
+
+    let t = Mat4::translate(Vec3::new(10.0, -5.0, 2.0));
+    assert_eq!(t.apply(p), Vec3::new(11.0, -3.0, 5.0));
+
+    let rz = Mat4::rotate_axis(Vec3::ZERO, Vec3::Z, std::f64::consts::FRAC_PI_2);
+    assert!(rz.apply(Vec3::new(1.0, 0.0, 0.0)).near(Vec3::new(0.0, 1.0, 0.0), 1e-9));
+
+    let ra = Mat4::rotate_axis(Vec3::new(1.0, 1.0, 0.0), Vec3::Z, PI);
+    assert!(ra.apply(Vec3::new(2.0, 1.0, 0.0)).near(Vec3::new(0.0, 1.0, 0.0), 1e-9));
+
+    let mxy = Mat4::mirror_plane(Vec3::ZERO, Vec3::Z);
+    assert_eq!(mxy.apply(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(1.0, 2.0, -3.0));
+
+    let src = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
+    let dst = [Vec3::new(10.0, 20.0, 5.0), Vec3::new(10.0, 20.0, 6.0), Vec3::new(10.0, 21.0, 5.0)];
+    let al = Mat4::align_3point(src, dst).unwrap();
+    assert!(al.apply(src[0]).near(dst[0], 1e-9));
+    assert!(al.apply(src[1]).near(dst[1], 1e-9));
+    assert!(al.apply(src[2]).near(dst[2], 1e-9));
+
+    let al2 = Mat4::align_2point([Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)], [Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 6.0, 3.0)], true).unwrap();
+    assert!(al2.apply(Vec3::ZERO).near(Vec3::new(1.0, 2.0, 3.0), 1e-9));
+    assert!(al2.apply(Vec3::new(2.0, 0.0, 0.0)).near(Vec3::new(1.0, 6.0, 3.0), 1e-9));
+}

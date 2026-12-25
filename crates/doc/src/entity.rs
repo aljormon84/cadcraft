@@ -2,7 +2,8 @@
 
 use cadcraft_color::Color;
 use cadcraft_geom::{
-    Arc as GArc, Bounds2, Circle as GCircle, Ellipse as GEllipse, Line as GLine, Mat3, PolyVertex, Polyline, Segment, Spline as GSpline, Vec2, Vec3,
+    Arc as GArc, Bounds2, Circle as GCircle, Ellipse as GEllipse, Line as GLine, Mat3, Mat4, PolyVertex, Polyline, Segment, Spline as GSpline, Vec2,
+    Vec3,
 };
 use serde::{Deserialize, Serialize};
 
@@ -518,6 +519,106 @@ impl EntityKind {
             }
             EntityKind::Unknown(u) if u.is_ole_frame() => crate::ole_frame_transform(&mut u.tags, m),
             EntityKind::Unknown(_) => {}
+        }
+    }
+
+    /// Apply a 3D affine transform (translation, rotation, scale, mirror, alignment).
+    pub fn transform3d(&mut self, m: &Mat4) {
+        let t3 = |p: &mut Vec3| *p = m.apply(*p);
+        let t_dir = |d: &mut Vec3| {
+            let v = m.apply(*d) - m.apply(Vec3::ZERO);
+            if v.len() > 1e-12 {
+                *d = v.normalized();
+            }
+        };
+        let t_rad = |center: &mut Vec3, radius: &mut f64| {
+            let p_rim = *center + Vec3::new(*radius, 0.0, 0.0);
+            *center = m.apply(*center);
+            let new_r = (m.apply(p_rim) - *center).len();
+            if new_r > 1e-12 {
+                *radius = new_r;
+            }
+        };
+        match self {
+            EntityKind::Line(l) => {
+                t3(&mut l.a);
+                t3(&mut l.b);
+            }
+            EntityKind::Point(p) => t3(&mut p.p),
+            EntityKind::Face3d(f) => f.corners.iter_mut().for_each(t3),
+            EntityKind::PolyfaceMesh(pm) => pm.vertices.iter_mut().for_each(t3),
+            EntityKind::Polyline3d(p) => p.points.iter_mut().for_each(t3),
+            EntityKind::Solid(s) | EntityKind::Trace(s) => s.corners.iter_mut().for_each(t3),
+            EntityKind::Ray(r) | EntityKind::XLine(r) => {
+                t3(&mut r.base);
+                t_dir(&mut r.dir);
+            }
+            EntityKind::Circle(c) => t_rad(&mut c.center, &mut c.radius),
+            EntityKind::Arc(a) => t_rad(&mut a.center, &mut a.radius),
+            EntityKind::Ellipse(e) => {
+                let p_maj = e.center + e.major;
+                t3(&mut e.center);
+                e.major = m.apply(p_maj) - e.center;
+            }
+            EntityKind::Insert(i) => t3(&mut i.insert),
+            EntityKind::Text(t) => t3(&mut t.insert),
+            EntityKind::MText(t) => t3(&mut t.insert),
+            EntityKind::AttDef(a) => t3(&mut a.text.insert),
+            EntityKind::Dimension(d) => {
+                for p in [&mut d.defpt, &mut d.text_mid, &mut d.p13, &mut d.p14, &mut d.p15, &mut d.p16] {
+                    t3(p);
+                }
+                d.block = None;
+            }
+            EntityKind::Leader(l) => l.vertices.iter_mut().for_each(t3),
+            EntityKind::MLeader(ml) => {
+                ml.leaders.iter_mut().flat_map(|l| l.iter_mut()).for_each(t3);
+                t3(&mut ml.landing);
+                if let Some(t) = &mut ml.text {
+                    t3(&mut t.insert);
+                }
+            }
+            EntityKind::Helix(h) => t3(&mut h.center),
+            EntityKind::Viewport(v) => t3(&mut v.center),
+            EntityKind::Table(t) => t3(&mut t.insert),
+            EntityKind::Tolerance(t) => t3(&mut t.insert),
+            EntityKind::MLine(ml) => ml.vertices.iter_mut().for_each(|v| t3(&mut v.p)),
+            EntityKind::Image(i) => {
+                t3(&mut i.insert);
+                t_dir(&mut i.u);
+                t_dir(&mut i.v);
+            }
+            EntityKind::LwPolyline(_) | EntityKind::Hatch(_) | EntityKind::Region(_) | EntityKind::Wipeout(_) | EntityKind::Spline(_) => {
+                self.transform3d_planar(m);
+            }
+            EntityKind::Unknown(_) => {}
+        }
+    }
+
+    fn transform3d_planar(&mut self, m: &Mat4) {
+        match self {
+            EntityKind::LwPolyline(p) => {
+                let z = p.elevation;
+                p.vertices.iter_mut().for_each(|v| v.p = m.apply(v.p.to3(z)).xy());
+                p.elevation = m.apply(Vec3::new(0.0, 0.0, z)).z;
+            }
+            EntityKind::Hatch(h) => {
+                let z = h.elevation;
+                h.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()).for_each(|v| v.p = m.apply(v.p.to3(z)).xy());
+                let orig = m.apply(h.origin.to3(z));
+                h.origin = orig.xy();
+                h.elevation = orig.z;
+            }
+            EntityKind::Region(r) => {
+                r.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()).for_each(|v| v.p = m.apply(v.p.to3(0.0)).xy());
+            }
+            EntityKind::Wipeout(w) => {
+                w.boundary.iter_mut().for_each(|p| *p = m.apply(p.to3(0.0)).xy());
+            }
+            EntityKind::Spline(sp) => {
+                sp.control.iter_mut().for_each(|cp| *cp = m.apply(cp.to3(0.0)).xy());
+            }
+            _ => {}
         }
     }
 
