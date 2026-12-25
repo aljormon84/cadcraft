@@ -329,4 +329,5 @@ mod zoom_viewport;
 mod zoom_window_ortho;
 
 mod block_name_case;
+mod sync_phase1;
 mod vertexedit;

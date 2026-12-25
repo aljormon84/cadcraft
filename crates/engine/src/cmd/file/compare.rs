@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("compare", "Compare Drawings...", run_compare)
             .menu(&["Tools", "Compare Drawings..."])
             .params(
-                "{path} | {data: base64, name} | {document: index or title}, xdata: false → {other, added: [{handle, type}], removed, \
+                "{path} | {data: base64, name} | {document: index or title}, space?: \"current\" | \"model\" | layout name | \"all\", xdata: false → {other, space, added: [{handle, type}], removed, \
                  changed: [{handle, other, type, what, xdata}], counts: {added, removed, changed, common}, regions, truncated, message}. \
                  `xdata: true` also compares the objects' xdata (not that of objects inside blocks, nor extension dictionaries): \
                  an object that differs only there is changed, with `what` = xdata, and its `xdata` lists the applications that \
@@ -447,6 +447,31 @@ fn listed(d: &Drawing, hs: &[Handle]) -> Vec<Value> {
     hs.iter().take(MAX_LISTED).filter_map(|h| d.entity(*h)).map(|e| json!({ "handle": e.handle.hex(), "type": e.kind.type_name() })).collect()
 }
 
+/// Resolve the space or spaces to compare from `{space}` parameter.
+fn resolve_spaces(d: &Drawing, current: &Space, p: &Value) -> Result<Vec<Space>> {
+    let Some(raw) = p.get("space").filter(|v| !v.is_null()) else {
+        return Ok(vec![current.clone()]);
+    };
+    let s = raw.as_str().ok_or_else(|| bad("compare", "`space` must be a string"))?.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("current") {
+        return Ok(vec![current.clone()]);
+    }
+    if s.eq_ignore_ascii_case("model") {
+        return Ok(vec![Space::Model]);
+    }
+    if s.eq_ignore_ascii_case("all") {
+        let mut spaces = vec![Space::Model];
+        for l in &d.layouts {
+            spaces.push(Space::Paper(l.name.clone()));
+        }
+        return Ok(spaces);
+    }
+    if let Some(l) = d.layouts.iter().find(|l| l.name.eq_ignore_ascii_case(s)) {
+        return Ok(vec![Space::Paper(l.name.clone())]);
+    }
+    Err(bad("compare", format!("no space or layout named \"{s}\"")))
+}
+
 fn run_compare(s: &mut Session, p: &Value) -> Result<Value> {
     let xdata = match p.get("xdata") {
         None | Some(Value::Null) => false,
@@ -456,11 +481,25 @@ fn run_compare(s: &mut Session, p: &Value) -> Result<Value> {
     let (other, name) = other_drawing(s, p)?;
     let other_path = export::source_path(s, p, &other);
     let st = s.state()?;
-    let (uid, space, cur) = (st.uid, st.space.clone(), st.doc.clone());
+    let (uid, current_space, cur) = (st.uid, st.space.clone(), st.doc.clone());
     if Arc::ptr_eq(&cur, &other) {
         return Err(bad("compare", "a drawing can't be compared with itself"));
     }
-    let Diff { added, removed, changed, common, truncated } = diff(&cur, &other, &space, xdata);
+    let spaces = resolve_spaces(&cur, &current_space, p)?;
+    let is_all = spaces.len() > 1;
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut changed = Vec::new();
+    let mut common = 0;
+    let mut truncated = false;
+    for sp in &spaces {
+        let d = diff(&cur, &other, sp, xdata);
+        added.extend(d.added);
+        removed.extend(d.removed);
+        changed.extend(d.changed);
+        common += d.common;
+        truncated |= d.truncated;
+    }
     let mut boxes = Vec::new();
     // One block-bounds cache for each drawing, so a block many differing entities refer to is
     // measured once, not once per entity.
@@ -496,8 +535,16 @@ fn run_compare(s: &mut Session, p: &Value) -> Result<Value> {
             Some(v)
         })
         .collect();
+    let space_label = if is_all {
+        "all spaces".to_string()
+    } else if let Some(sp) = spaces.first() {
+        sp.tab_name().to_string()
+    } else {
+        "current space".to_string()
+    };
+    let space_suffix = if p.get("space").is_some() || is_all { format!(" ({space_label})") } else { String::new() };
     let message = format!(
-        "Compared with {name}: {} only in this drawing, {} only in {name}, {} changed, {common} the same{}.",
+        "Compared with {name}{space_suffix}: {} only in this drawing, {} only in {name}, {} changed, {common} the same{}.",
         added.len(),
         removed.len(),
         changed.len(),
@@ -505,6 +552,7 @@ fn run_compare(s: &mut Session, p: &Value) -> Result<Value> {
     );
     let out = json!({
         "other": name,
+        "space": space_label,
         "added": listed(&cur, &added),
         "removed": listed(&other, &removed),
         "changed": ch,
@@ -514,8 +562,22 @@ fn run_compare(s: &mut Session, p: &Value) -> Result<Value> {
         "message": message,
     });
     let changed = changed.into_iter().map(|(a, b, ..)| (a, b)).collect();
-    s.compare =
-        Some(Comparison { uid, space, other_name: name, other, other_path, xdata, added, removed, changed, common, truncated, regions, at: None });
+    let active_compare_space = if !is_all && let Some(sp) = spaces.first() { sp.clone() } else { current_space };
+    s.compare = Some(Comparison {
+        uid,
+        space: active_compare_space,
+        other_name: name,
+        other,
+        other_path,
+        xdata,
+        added,
+        removed,
+        changed,
+        common,
+        truncated,
+        regions,
+        at: None,
+    });
     s.touch();
     Ok(out)
 }

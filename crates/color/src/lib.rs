@@ -6,6 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod book;
+pub use book::{ColorBookError, lookup_color_book};
+
 /// An 8-bit sRGB colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Rgb(pub u8, pub u8, pub u8);

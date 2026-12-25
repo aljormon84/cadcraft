@@ -666,6 +666,8 @@ enum Stage {
     Layer,
     Color,
     TrueColor,
+    ColorBookName,
+    ColorBookColor,
     Find,
     Replace,
 }
@@ -681,6 +683,7 @@ struct DashAtteditM {
     /// The attribute being edited one at a time (index into `items`).
     cur: usize,
     find: String,
+    color_book: String,
 }
 
 /// A colour name, number or `r,g,b` (typed numbers are answers, not distances).
@@ -788,6 +791,8 @@ impl Interactive for DashAtteditM {
                 }
             }
             Stage::TrueColor => Prompt::new("Red, Green, Blue", NAME),
+            Stage::ColorBookName => Prompt::new("Enter Color Book name", NAME),
+            Stage::ColorBookColor => Prompt::new("Enter color name", NAME),
             Stage::Find => Prompt::new("Enter string to change", Accept::TEXT),
             Stage::Replace => Prompt::new("Enter new string", Accept::TEXT),
         }
@@ -1000,7 +1005,11 @@ impl Interactive for DashAtteditM {
                         self.stage = Stage::TrueColor;
                         return Ok(Step::Continue);
                     }
-                    return Err(EngineError::Other("Color books are not available yet.".into()));
+                    if k == "COlorbook" {
+                        self.stage = Stage::ColorBookName;
+                        return Ok(Step::Continue);
+                    }
+                    return Err(invalid_keyword());
                 }
                 let Some(t) = text else { return Ok(Step::Continue) };
                 if !t.trim().is_empty() {
@@ -1011,6 +1020,27 @@ impl Interactive for DashAtteditM {
                     };
                     if let Some(it) = self.items.get(self.cur).copied() {
                         set_props(s, it, |p| p.color = Some(c))?;
+                    }
+                }
+                self.stage = Stage::Option;
+            }
+            Stage::ColorBookName => {
+                let Some(t) = text else { return Ok(Step::Continue) };
+                let t = t.trim();
+                if t.is_empty() {
+                    self.stage = Stage::Option;
+                    return Ok(Step::Continue);
+                }
+                self.color_book = t.to_string();
+                self.stage = Stage::ColorBookColor;
+            }
+            Stage::ColorBookColor => {
+                let Some(t) = text else { return Ok(Step::Continue) };
+                let t = t.trim();
+                if !t.is_empty() {
+                    let rgb = cadcraft_color::lookup_color_book(&self.color_book, t).map_err(|e| EngineError::Other(e.to_string()))?;
+                    if let Some(it) = self.items.get(self.cur).copied() {
+                        set_props(s, it, |p| p.color = Some(Color::True(rgb)))?;
                     }
                 }
                 self.stage = Stage::Option;

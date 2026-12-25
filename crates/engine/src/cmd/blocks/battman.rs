@@ -17,7 +17,7 @@ pub(super) fn battman_spec() -> CommandSpec {
     CommandSpec::new("battman", "Block Attribute Manager...", run)
         .menu(&["Modify", "Object", "Attribute", "Block Attribute Manager..."])
         .params(
-            "{name, action?: \"list\" (default) | \"edit\" | \"remove\" | \"up\" | \"down\" | \"order\" | \"sync\", tag? (the definition to edit, remove or move; any case), newTag?, prompt?, default?, invisible?, constant?, height?, layer?, order?: [every tag, in the new order], sync?: bool (default true: existing references follow, as with ATTSYNC)} → {block, attributes: [{tag, prompt, default, invisible, constant, height, layer}], references, synced?}",
+            "{name, action?: \"list\" (default) | \"edit\" | \"remove\" | \"up\" | \"down\" | \"order\" | \"sync\", tag? (the definition to edit, remove or move; any case), newTag?, prompt?, default?, invisible?, constant?, verify?, preset?, lockPosition?, multiline?, height?, layer?, order?: [every tag, in the new order], sync?: bool (default true: existing references follow, as with ATTSYNC)} → {block, attributes: [{tag, prompt, default, invisible, constant, verify, preset, lockPosition, multiline, height, layer}], references, synced?}",
         )
         .interactive(|s| Ok(Box::new(BattmanM::new(s))))
 }
@@ -30,6 +30,10 @@ struct Change {
     default: Option<String>,
     invisible: Option<bool>,
     constant: Option<bool>,
+    verify: Option<bool>,
+    preset: Option<bool>,
+    lock_position: Option<bool>,
+    multiline: Option<bool>,
     height: Option<f64>,
     layer: Option<String>,
 }
@@ -60,7 +64,19 @@ fn listing(s: &Session, name: &str) -> Result<Value> {
     let atts: Vec<Value> = defs(&b)
         .into_iter()
         .map(|(_, a, layer)| {
-            json!({"tag": a.tag, "prompt": a.prompt, "default": a.text.value, "invisible": a.invisible, "constant": a.constant, "height": a.text.height, "layer": layer})
+            json!({
+                "tag": a.tag,
+                "prompt": a.prompt,
+                "default": a.text.value,
+                "invisible": a.invisible,
+                "constant": a.constant,
+                "verify": a.modes.verify,
+                "preset": a.modes.preset,
+                "lockPosition": a.modes.lock_position,
+                "multiline": a.multiline.is_some(),
+                "height": a.text.height,
+                "layer": layer,
+            })
         })
         .collect();
     Ok(json!({ "block": key, "attributes": atts, "references": reference_count(s.doc()?, &key) }))
@@ -139,8 +155,40 @@ fn edit(s: &mut Session, name: &str, tag: &str, c: &Change, sync: bool) -> Resul
                 if let Some(v) = c.constant {
                     a.constant = v;
                 }
+                if let Some(v) = c.verify {
+                    a.modes.verify = v;
+                }
+                if let Some(v) = c.preset {
+                    a.modes.preset = v;
+                }
+                if let Some(v) = c.lock_position {
+                    a.modes.lock_position = v;
+                }
+                if let Some(ml) = c.multiline {
+                    if ml && a.multiline.is_none() {
+                        let mtext = cadcraft_doc::MText {
+                            insert: a.text.insert,
+                            height: a.text.height,
+                            width: 0.0,
+                            attach: 1,
+                            rotation: a.text.rotation,
+                            style: a.text.style.clone(),
+                            contents: a.text.value.clone(),
+                            line_spacing: 1.0,
+                            line_spacing_exact: false,
+                            columns: None,
+                            background: None,
+                        };
+                        a.multiline = Some(cadcraft_doc::MultilineAttrib { mtext, read_as: a.text.value.clone() });
+                    } else if !ml {
+                        a.multiline = None;
+                    }
+                }
                 if let Some(v) = c.height {
                     a.text.height = v;
+                    if let Some(m) = &mut a.multiline {
+                        m.mtext.height = v;
+                    }
                 }
                 result = a.tag.clone();
             }
@@ -247,6 +295,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 default: opt_str("default"),
                 invisible: opt_bool("invisible"),
                 constant: opt_bool("constant"),
+                verify: opt_bool("verify"),
+                preset: opt_bool("preset"),
+                lock_position: opt_bool("lockPosition").or_else(|| opt_bool("lock_position")),
+                multiline: opt_bool("multiline"),
                 height,
                 layer: opt_str("layer"),
             };

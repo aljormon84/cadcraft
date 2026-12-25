@@ -44,6 +44,12 @@ enum Def {
 
 /// Header variables: name, kind, the default the commands use while the header has none.
 const HEADER: &[(&str, Kind, Def)] = &[
+    ("ANGDIR", Kind::Choice(&[0, 1]), Def::Int(0)),
+    ("AUNITS", Kind::Choice(&[0, 1, 2, 3, 4]), Def::Int(0)),
+    ("AUPREC", Kind::Int(0, 8), Def::Int(0)),
+    ("CELTSCALE", Kind::Real { min: 0.0, strict: true }, Def::Real(1.0)),
+    ("CELTYPE", Kind::Name, Def::Str("ByLayer")),
+    ("CELWEIGHT", Kind::Choice(&LINEWEIGHTS_WITH_SPECIAL), Def::Int(-1)),
     ("CENTEREXE", Kind::Real { min: 0.0, strict: false }, Def::Units(0.12, 3.5)),
     ("CHAMFERA", Kind::Real { min: 0.0, strict: false }, Def::Real(0.0)),
     ("CHAMFERB", Kind::Real { min: 0.0, strict: false }, Def::Real(0.0)),
@@ -58,6 +64,7 @@ const HEADER: &[(&str, Kind, Def)] = &[
     ("DONUTID", Kind::Real { min: 0.0, strict: false }, Def::Real(0.5)),
     ("DONUTOD", Kind::Real { min: 0.0, strict: true }, Def::Real(1.0)),
     ("EDGEMODE", Kind::Choice(&[0, 1]), Def::Int(0)),
+    ("FILLETRAD", Kind::Real { min: 0.0, strict: false }, Def::Real(0.0)),
     ("HPANG", Kind::Angle, Def::Real(0.0)),
     // 1: HATCH and GRADIENT typed or from a menu open the Hatch and Gradient dialog; 0: the command line.
     ("HPDLGMODE", Kind::Choice(&[0, 1]), Def::Int(1)),
@@ -68,17 +75,24 @@ const HEADER: &[(&str, Kind, Def)] = &[
     ("INSNAME", Kind::Name, Def::Str("")),
     // Percent that objects on locked layers fade on screen; 0 or negative: no fade.
     ("LAYLOCKFADECTL", Kind::Int(-90, 90), Def::Int(50)),
+    ("LTSCALE", Kind::Real { min: 0.0, strict: true }, Def::Real(1.0)),
+    ("LUNITS", Kind::Choice(&[1, 2, 3, 4, 5]), Def::Int(2)),
+    ("LUPREC", Kind::Int(0, 8), Def::Int(4)),
     ("LWDEFAULT", Kind::Choice(&LINEWEIGHTS), Def::Int(25)),
+    ("MEASUREMENT", Kind::Choice(&[0, 1]), Def::Int(0)),
     // Negative: Through (OFFSET picks a point).
     ("OFFSETDIST", Kind::AnyReal, Def::Real(-1.0)),
     ("OFFSETERASE", Kind::Choice(&[0, 1]), Def::Int(0)),
     // 0: extend offset lines to meet at corners; 1: fill the gap with an arc; 2: with a chamfer.
     ("OFFSETGAPTYPE", Kind::Choice(&[0, 1, 2]), Def::Int(0)),
     ("OFFSETLAYER", Kind::Choice(&[0, 1]), Def::Int(0)),
+    ("PDMODE", Kind::Int(0, 100), Def::Int(0)),
+    ("PDSIZE", Kind::AnyReal, Def::Real(0.0)),
     // The width a new polyline starts at; PLINE's Width and Halfwidth answers set it.
     ("PLINEWID", Kind::Real { min: 0.0, strict: false }, Def::Real(0.0)),
     ("POLYSIDES", Kind::Int(3, 1024), Def::Int(4)),
     ("PROJMODE", Kind::Choice(&[0, 1, 2]), Def::Int(1)),
+    ("PSLTSCALE", Kind::Choice(&[0, 1]), Def::Int(1)),
     // 1 regenerates the drawing after a command that changes it (stored, nothing reads it yet).
     ("REGENMODE", Kind::Choice(&[0, 1]), Def::Int(1)),
     ("REVCLOUDARCLEN", Kind::Real { min: 0.0, strict: true }, Def::Units(0.5, 15.0)),
@@ -99,6 +113,10 @@ const HEADER: &[(&str, Kind, Def)] = &[
 
 /// The standard lineweights in hundredths of a millimetre.
 const LINEWEIGHTS: [i64; 24] = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+
+/// Lineweights including ByLayer (-1), ByBlock (-2), and Default (-3) for entity creation (CELWEIGHT).
+const LINEWEIGHTS_WITH_SPECIAL: [i64; 27] =
+    [-3, -2, -1, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
 
 /// On/off session settings: name, read, write.
 type Toggle = (&'static str, fn(&Settings) -> bool, fn(&mut Settings, bool));
@@ -156,6 +174,7 @@ pub(super) fn get(s: &Session, name: &str) -> Option<Value> {
     };
     Some(match (kind, def) {
         (Kind::Choice(_) | Kind::StrictIntChoice(_) | Kind::Int(..), Def::Int(i)) => json!(h.i64(name, *i)),
+        (Kind::Choice(_) | Kind::StrictIntChoice(_) | Kind::Int(..), Def::Units(..)) => json!(h.i64(name, real_def as i64)),
         (Kind::Angle, _) => json!(h.f64(name, real_def).to_degrees()),
         (_, Def::Str(t)) => json!(h.str(name, t)),
         _ => json!(h.f64(name, real_def)),
