@@ -112,7 +112,7 @@ numbers):
 
 | Area | Status |
 |---|---|
-| Drawing area | Model space with adaptive grid, axes, pan/zoom (wheel, middle-drag, pinch), crosshair cursor with pickbox, UCS icon, ViewCube, viewport label |
+| Drawing area | Model space with adaptive 2D/3D grid, X/Y/Z axes, pan/zoom (wheel, middle-drag, pinch), 3D orbit (`Shift`+middle-drag, `3DORBIT`, interactive 3D ViewCube), 10 visual styles (`VSCURRENT`), crosshair cursor with pickbox, 2D/3D UCS icon, dynamic viewport label ([3D guide](docs/features/3d-visualization.md), [AI spec](docs/ai/3d-visualization.md)) |
 | Command line | Prompts with keywords, history, AutoComplete, aliases, `@dx,dy`, `@d<a`, `#x,y`, direct distance entry, Enter/space/right-click to repeat, transparent commands, `.scr`-style scripts |
 | Draw | LINE, PLINE (arcs, widths), CIRCLE (center/radius/diameter, 2P, 3P), ARC, RECTANG (fillet/chamfer), POLYGON, ELLIPSE (+arcs), SPLINE, POINT, XLINE, RAY, DONUT, TEXT, MTEXT |
 | Modify | ERASE, MOVE, COPY, ROTATE, SCALE, MIRROR, STRETCH, OFFSET, TRIM, EXTEND, FILLET, CHAMFER, BREAK, JOIN, EXPLODE, rectangular/polar ARRAY, draw order, OVERKILL |

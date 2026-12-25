@@ -395,6 +395,13 @@ fn navigate_canvas(app: &mut CadApp, ui: &mut egui::Ui, nav: &Navigation<'_>) ->
         let d = nav.response.drag_delta();
         let _ = app.session.realtime_pan(f64::from(d.x), f64::from(d.y));
     }
+    if pressed_here && nav.response.dragged_by(egui::PointerButton::Primary) && app.session.orbit_active() {
+        let d = nav.response.drag_delta();
+        if d != egui::Vec2::ZERO {
+            app.session.orbit_quiet(-f64::from(d.x) * 0.008, f64::from(d.y) * 0.008);
+            ui.ctx().request_repaint();
+        }
+    }
     if p.pressed_primary
         && let Some(at) = p.hover_pos
         && !nav.rect.contains(at)
@@ -456,7 +463,12 @@ fn handle_button_navigation(app: &mut CadApp, nav: &Navigation<'_>, inside: bool
     {
         if let Some(last) = app.canvas.pan_last {
             let delta = at - last;
-            if let Ok(st) = app.session.state_mut() {
+            if p.mods.shift && app.session.space() == cadcraft_doc::Space::Model {
+                if delta != egui::Vec2::ZERO {
+                    app.session.orbit_quiet(-f64::from(delta.x) * 0.008, f64::from(delta.y) * 0.008);
+                    nav.response.ctx.request_repaint();
+                }
+            } else if let Ok(st) = app.session.state_mut() {
                 let view = st.view();
                 st.set_view_quiet(cadcraft_engine::View {
                     center: view.center - nav.xf.screen_delta_to_world(delta),
@@ -726,7 +738,7 @@ fn paint_pointer_overlay(frame: &mut CanvasPaint<'_>, paper_rect: Option<Rect>, 
     if app.ui.show_viewcube && sheet.is_none() {
         draw_viewcube(app, ui, rect);
     }
-    viewport_label(painter, rect);
+    viewport_label(app, painter, rect);
     // Typing and Escape reach the command line even when its overlay is hidden, unless the
     // inline constraint editor already handled this frame's keys (Enter would otherwise repeat
     // `last_command`, e.g. immediately undoing the edit after Cmd+Z).
@@ -1124,7 +1136,7 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                 if press_takes(app, &xf, pos) {
                     let opened = press_at(app, &xf, ui.ctx(), pos, m);
                     app.canvas.press = Some(press::Press::new(pos, opened));
-                } else if !app.session.realtime_zoom_active() && !app.session.realtime_pan_active() {
+                } else if !app.session.realtime_zoom_active() && !app.session.realtime_pan_active() && !app.session.orbit_active() {
                     // A grip with no command running: clicked when the button comes up. egui
                     // calls a press held longer than 0.8 s a drag, and a slow drawing's frames
                     // can make an ordinary click that long (#2813).
@@ -1485,7 +1497,7 @@ fn settle_before_click(app: &mut CadApp, ui: &egui::Ui, full: Rect) {
 /// and on the drawing with no command running. Grips (with no command running), ZOOM Realtime and
 /// PAN keep their clicks.
 fn press_takes(app: &mut CadApp, xf: &Xf, pos: Pos2) -> bool {
-    if app.session.realtime_zoom_active() || app.session.realtime_pan_active() {
+    if app.session.realtime_zoom_active() || app.session.realtime_pan_active() || app.session.orbit_active() {
         return false;
     }
     if app.session.prompting() {

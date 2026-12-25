@@ -25,6 +25,7 @@ pub mod raster;
 mod text;
 mod tolerance;
 pub mod units;
+pub mod view3d;
 mod wide;
 
 use cadcraft_color::{Color, Rgb};
@@ -42,6 +43,7 @@ pub use hatch::{
 };
 pub use paper::{PAPER_SIZES, PaperSize, Sheet, paper_size, sheet};
 pub use tolerance::{gdt_points, tolerance_in};
+pub use view3d::{VisualStyle, projected_extents};
 
 /// A resolved colour: its RGB, whether it is colour 7, and its index colour (0 = a true
 /// colour), which picks the style of a colour-dependent plot style table.

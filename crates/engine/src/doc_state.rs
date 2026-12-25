@@ -435,4 +435,17 @@ impl DocState {
         }
         let _ = self.store_view(v);
     }
+
+    /// Update the 3D view direction (`VIEWDIR`) without pushing an undo snapshot (realtime mouse orbit).
+    pub fn set_view_dir_quiet(&mut self, dir: cadcraft_geom::Vec3) {
+        if !(dir.is_finite() && dir.len() > 1e-6) {
+            return;
+        }
+        let norm = dir.normalized();
+        if self.doc.header.view_dir().near(norm, 1e-9) {
+            return;
+        }
+        Arc::make_mut(&mut self.doc).header.set_view_dir(norm);
+        self.revision = self.revision.wrapping_add(1);
+    }
 }

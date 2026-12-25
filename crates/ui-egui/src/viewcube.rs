@@ -1,23 +1,78 @@
-//! The navigation overlays on the drawing area: the ViewCube (Top face, Home, compass ring and
-//! the UCS menu) and the UCS icon.
+//! The navigation overlays on the drawing area: the 3D ViewCube (projected cube faces, Home,
+//! rotating compass ring and the UCS menu) and the 2D/3D UCS icon.
 //!
 //! Every overlay registers a widget that senses clicks *and* drags, so egui hands the pointer to
 //! the overlay instead of the canvas underneath (a click on the ViewCube must never also pick or
-//! start a selection window in the drawing). What the overlays do goes through commands:
-//! `zoom.extents` (Top face, Home), `ui.toggle.viewcube`, `ui.toggle.ucsicon`, `ucs`.
-//!
-//! CADCraft's model view is a 2D plan view: there is no view twist and no 3D view direction yet,
-//! so the compass ring explains that instead of rotating. The UCS menu lists World and the
-//! drawing's named UCSs.
+//! start a selection window in the drawing). Preset clicks run registered engine commands
+//! (`view.*`, `zoom.extents`, `ui.toggle.viewcube`, `ui.toggle.ucsicon`, `ucs`); dragging the
+//! cube or compass ring smoothly orbits the 3D view.
 
-use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use cadcraft_geom::{Camera3d, Vec2 as GVec2, Vec3};
+use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use serde_json::json;
 
 use crate::CadApp;
 use crate::theme::Tokens;
 
-/// Shown when the compass ring is clicked or dragged.
-pub const NO_TWIST: &str = "ViewCube: rotating the view needs a view twist, which the 2D plan view doesn't support yet.";
+/// Half-edge of the projected ViewCube in screen points (44×44 in plan Top view).
+const CUBE_HALF: f32 = 22.0;
+
+/// Definition of one cube face in world coordinates.
+struct CubeFaceSpec {
+    label: &'static str,
+    cmd: &'static str,
+    normal: Vec3,
+    corners: [Vec3; 4],
+}
+
+const CUBE_FACES: &[CubeFaceSpec] = &[
+    CubeFaceSpec {
+        label: "TOP",
+        cmd: "view.top",
+        normal: Vec3::new(0.0, 0.0, 1.0),
+        corners: [Vec3::new(-1.0, -1.0, 1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)],
+    },
+    CubeFaceSpec {
+        label: "BOTTOM",
+        cmd: "view.bottom",
+        normal: Vec3::new(0.0, 0.0, -1.0),
+        corners: [Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0)],
+    },
+    CubeFaceSpec {
+        label: "FRONT",
+        cmd: "view.front",
+        normal: Vec3::new(0.0, -1.0, 0.0),
+        corners: [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, -1.0, 1.0)],
+    },
+    CubeFaceSpec {
+        label: "BACK",
+        cmd: "view.back",
+        normal: Vec3::new(0.0, 1.0, 0.0),
+        corners: [Vec3::new(1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, 1.0)],
+    },
+    CubeFaceSpec {
+        label: "RIGHT",
+        cmd: "view.right",
+        normal: Vec3::new(1.0, 0.0, 0.0),
+        corners: [Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 1.0)],
+    },
+    CubeFaceSpec {
+        label: "LEFT",
+        cmd: "view.left",
+        normal: Vec3::new(-1.0, 0.0, 0.0),
+        corners: [Vec3::new(-1.0, 1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)],
+    },
+];
+
+/// A visible cube face projected onto the ViewCube overlay.
+struct ProjectedFace {
+    label: &'static str,
+    cmd: &'static str,
+    depth: f64,
+    normal: Vec3,
+    pts: [Pos2; 4],
+    center: Pos2,
+}
 
 /// Where the ViewCube's parts are on the canvas.
 #[derive(Clone, Copy, Debug)]
@@ -70,59 +125,205 @@ pub enum Part {
 impl Part {
     fn tip(self) -> &'static str {
         match self {
-            Part::Face => "Top: plan view of the drawing (zoom extents)",
-            Part::Home => "Home: zoom to the drawing extents",
-            Part::Ring => "Compass: view rotation isn't available in the 2D plan view yet",
+            Part::Face => "ViewCube: click a face to switch view, or drag to orbit 3D",
+            Part::Home => "Home: Top view and zoom extents",
+            Part::Ring => "Compass: click or drag to rotate the 3D view",
         }
     }
 }
 
-/// Paint the ViewCube's ring, compass letters, Top face and Home button, and handle the pointer.
-/// The canvas paints the WCS pill itself; this returns the pointer's part for its highlight.
-pub fn show(app: &mut CadApp, ui: &mut egui::Ui, l: &Layout) {
-    let resp = ui.interact(l.bounds, ui.scope_id().with("viewcube"), Sense::click_and_drag());
-    let part = resp.hover_pos().and_then(|p| l.part_at(p));
-    let p = ui.painter_at(l.bounds.union(l.pill));
-    let ring_col = if part == Some(Part::Ring) { Color32::from_rgb(0x5c, 0x67, 0x7c) } else { Color32::from_rgb(0x48, 0x50, 0x5c) };
+/// Project visible cube faces sorted back-to-front.
+fn project_faces(center: Pos2, cam: &Camera3d) -> Vec<ProjectedFace> {
+    let mut out = Vec::with_capacity(6);
+    for spec in CUBE_FACES {
+        let facing = spec.normal.dot(cam.view_dir);
+        if facing <= 0.04 {
+            continue;
+        }
+        let mut pts = [Pos2::ZERO; 4];
+        let mut cx = 0.0f32;
+        let mut cy = 0.0f32;
+        for (i, &c) in spec.corners.iter().enumerate() {
+            let uv = cam.project_vec(c);
+            let p = center + vec2(uv.x as f32 * CUBE_HALF, -(uv.y as f32) * CUBE_HALF);
+            pts[i] = p;
+            cx += p.x;
+            cy += p.y;
+        }
+        out.push(ProjectedFace {
+            label: spec.label,
+            cmd: spec.cmd,
+            depth: facing,
+            normal: spec.normal,
+            pts,
+            center: pos2(cx * 0.25, cy * 0.25),
+        });
+    }
+    out.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    out
+}
+
+/// Point-in-convex-quad test (accepts either winding).
+fn quad_contains(pts: &[Pos2; 4], p: Pos2) -> bool {
+    let mut pos_sign = 0;
+    let mut neg_sign = 0;
+    for i in 0..4 {
+        let a = pts[i];
+        let b = pts[(i + 1) % 4];
+        let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+        if cross > 1e-4 {
+            pos_sign += 1;
+        } else if cross < -1e-4 {
+            neg_sign += 1;
+        }
+    }
+    pos_sign == 0 || neg_sign == 0
+}
+
+/// Index of the frontmost projected cube face containing `p`.
+fn cube_face_at(faces: &[ProjectedFace], p: Pos2) -> Option<usize> {
+    faces.iter().enumerate().rev().find(|(_, f)| quad_contains(&f.pts, p)).map(|(i, _)| i)
+}
+
+/// Paint the compass ring with N/S/E/W letters aligned to the camera azimuth.
+fn paint_compass(p: &egui::Painter, l: &Layout, cam: &Camera3d, ring_hot: bool) {
+    let ring_col = if ring_hot { Color32::from_rgb(0x5c, 0x67, 0x7c) } else { Color32::from_rgb(0x48, 0x50, 0x5c) };
     p.circle_stroke(l.center, l.ring, Stroke::new(9.0, ring_col));
     p.circle_stroke(l.center, l.ring + 4.5, Stroke::new(1.0, Color32::from_rgb(0x5c, 0x65, 0x72)));
     let f = egui::FontId::proportional(17.0);
     let lc = Color32::from_rgb(0xc8, 0xcc, 0xd2);
-    let c = l.center;
-    let ring = l.ring;
-    p.text(c + vec2(0.0, -ring - 1.0), egui::Align2::CENTER_CENTER, crate::tl!("N"), f.clone(), lc);
-    p.text(c + vec2(0.0, ring + 1.0), egui::Align2::CENTER_CENTER, crate::tl!("S"), f.clone(), lc);
-    p.text(c + vec2(ring + 1.0, 0.0), egui::Align2::CENTER_CENTER, crate::tl!("E"), f.clone(), lc);
-    p.text(c + vec2(-ring - 1.0, 0.0), egui::Align2::CENTER_CENTER, crate::tl!("W"), f, lc);
-    let face_col = if part == Some(Part::Face) { Color32::from_rgb(0xb8, 0xbc, 0xc2) } else { Color32::from_rgb(0x9a, 0x9e, 0xa4) };
-    p.rect_filled(l.face, 2.0, face_col);
-    p.rect_stroke(l.face, 2.0, Stroke::new(1.0, Color32::from_rgb(0x6c, 0x70, 0x76)), egui::StrokeKind::Inside);
-    p.text(c, egui::Align2::CENTER_CENTER, crate::tl!("TOP"), egui::FontId::proportional(13.0), Color32::from_rgb(0x50, 0x54, 0x5a));
+    let hr = GVec2::new(cam.right.x, cam.right.y);
+    let h_right = if hr.len() > 1e-6 { hr.normalized() } else { GVec2::new(1.0, 0.0) };
+    let h_fwd = GVec2::new(-h_right.y, h_right.x);
+    let r = l.ring + 1.0;
+    for (dir, text) in [
+        (GVec2::new(0.0, 1.0), crate::tl!("N")),
+        (GVec2::new(0.0, -1.0), crate::tl!("S")),
+        (GVec2::new(1.0, 0.0), crate::tl!("E")),
+        (GVec2::new(-1.0, 0.0), crate::tl!("W")),
+    ] {
+        let sx = dir.dot(h_right) as f32;
+        let sy = -(dir.dot(h_fwd) as f32);
+        p.text(l.center + vec2(sx * r, sy * r), egui::Align2::CENTER_CENTER, text, f.clone(), lc);
+    }
+}
+
+/// Paint the projected 3D cube faces with shading, hover highlight and face labels.
+fn paint_cube(p: &egui::Painter, cam: &Camera3d, faces: &[ProjectedFace], hovered_face: Option<usize>) {
+    let light = (cam.view_dir * 0.72 + cam.up * 0.45 - cam.right * 0.30).normalized();
+    let edge_stroke = Stroke::new(1.0, Color32::from_rgb(0x58, 0x5d, 0x64));
+    for (idx, face) in faces.iter().enumerate() {
+        let hot = hovered_face == Some(idx);
+        let fill = if cam.is_plan_top() && face.cmd == "view.top" {
+            if hot { Color32::from_rgb(0xb8, 0xbc, 0xc2) } else { Color32::from_rgb(0x9a, 0x9e, 0xa4) }
+        } else {
+            let shade = 0.68 + 0.32 * face.normal.dot(light).max(0.0);
+            let boost = if hot { 28.0 } else { 0.0 };
+            let v = |base: f64| (base * shade + boost).clamp(0.0, 255.0).round() as u8;
+            Color32::from_rgb(v(164.0), v(169.0), v(176.0))
+        };
+        p.add(Shape::convex_polygon(face.pts.to_vec(), fill, edge_stroke));
+        if face.depth > 0.25 {
+            let font_px = if face.label.len() > 4 { 10.0 } else { 12.0 };
+            let text = if face.cmd == "view.top" { crate::tl!("TOP") } else { face.label };
+            p.text(face.center, egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(font_px), Color32::from_rgb(0x3a, 0x3e, 0x44));
+        }
+    }
+}
+
+/// Paint the ViewCube's ring, compass letters, 3D cube faces and Home button, and handle input.
+/// The canvas paints the WCS pill itself; this handles all cube and WCS menu interactions.
+pub fn show(app: &mut CadApp, ui: &mut egui::Ui, l: &Layout) {
+    let cam = app.session.camera3d();
+    let faces = project_faces(l.center, &cam);
+    let resp = ui.interact(l.bounds, ui.scope_id().with("viewcube"), Sense::click_and_drag());
+    let hover_pos = resp.hover_pos();
+    let hovered_face = hover_pos.and_then(|p| (!l.home.contains(p)).then(|| cube_face_at(&faces, p)).flatten());
+    let part = hover_pos.and_then(|p| {
+        if l.home.contains(p) {
+            Some(Part::Home)
+        } else if hovered_face.is_some() {
+            Some(Part::Face)
+        } else {
+            l.part_at(p)
+        }
+    });
+
+    let p = ui.painter_at(l.bounds.union(l.pill));
+    paint_compass(&p, l, &cam, part == Some(Part::Ring));
+    paint_cube(&p, &cam, &faces, hovered_face);
     paint_home(&p, l.home, part == Some(Part::Home));
 
     let resp = match part {
         Some(part) => resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(part.tip()),
         None => resp,
     };
-    let pressed_on = resp.interact_pointer_pos().and_then(|o| l.part_at(o));
-    if resp.clicked() {
-        match pressed_on {
-            Some(Part::Face | Part::Home) => {
-                let _ = app.run("zoom.extents", json!({}));
+    handle_input(app, ui, l, &cam, &faces, &resp);
+
+    // The UCS pill (painted by the canvas, wide enough for a cut-short UCS name) opens the
+    // coordinate-system menu.
+    let pill = ui.interact(l.pill, ui.scope_id().with("viewcube_wcs"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
+    let pill = pill.on_hover_text("Coordinate system");
+    ucs_menu(app, egui::Popup::menu(&pill));
+}
+
+/// Process clicks, drag-orbit and context menu actions on the ViewCube.
+fn handle_input(app: &mut CadApp, ui: &egui::Ui, l: &Layout, cam: &Camera3d, faces: &[ProjectedFace], resp: &egui::Response) {
+    let pointer = resp.interact_pointer_pos();
+    let pressed_home = pointer.is_some_and(|p| l.home.contains(p));
+    if resp.dragged_by(egui::PointerButton::Primary) && !pressed_home {
+        let d = resp.drag_delta();
+        if d != egui::Vec2::ZERO {
+            app.session.orbit_quiet(-f64::from(d.x) * 0.015, f64::from(d.y) * 0.015);
+            ui.ctx().request_repaint();
+        }
+    } else if resp.clicked()
+        && let Some(pos) = pointer
+    {
+        if pressed_home {
+            if !cam.is_plan_top() {
+                let _ = app.run("view.top", json!({}));
             }
-            Some(Part::Ring) => app.session.echo(NO_TWIST),
-            None => {}
+            let _ = app.run("zoom.extents", json!({}));
+        } else if let Some(idx) = cube_face_at(faces, pos) {
+            let cmd = faces[idx].cmd;
+            if cam.is_plan_top() && cmd == "view.top" {
+                let _ = app.run("zoom.extents", json!({}));
+            } else {
+                let _ = app.run(cmd, json!({}));
+            }
+        } else if l.part_at(pos) == Some(Part::Ring) {
+            let el_step = if cam.is_plan_top() { -0.55 } else { 0.0 };
+            app.session.orbit_quiet(std::f64::consts::FRAC_PI_4, el_step);
+            ui.ctx().request_repaint();
         }
     }
-    if resp.drag_started() && pressed_on == Some(Part::Ring) {
-        app.session.echo(NO_TWIST);
-    }
-    let mut action = None;
+
+    let mut action: Option<(&str, serde_json::Value)> = None;
     resp.context_menu(|ui| {
-        if ui.button("Home").clicked() {
-            action = Some(("zoom.extents", json!({})));
+        if ui.button("Home (Top)").clicked() {
+            action = Some(("view.top", json!({})));
             ui.close();
         }
+        ui.separator();
+        for &(label, cmd) in &[
+            ("Top", "view.top"),
+            ("Front", "view.front"),
+            ("Right", "view.right"),
+            ("Left", "view.left"),
+            ("Back", "view.back"),
+            ("Bottom", "view.bottom"),
+            ("SW Isometric", "view.swiso"),
+            ("SE Isometric", "view.seiso"),
+            ("NE Isometric", "view.neiso"),
+            ("NW Isometric", "view.nwiso"),
+        ] {
+            if ui.button(label).clicked() {
+                action = Some((cmd, json!({})));
+                ui.close();
+            }
+        }
+        ui.separator();
         if ui.button("Hide ViewCube").clicked() {
             action = Some(("ui.toggle.viewcube", json!({"on": false})));
             ui.close();
@@ -131,11 +332,6 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, l: &Layout) {
     if let Some((id, params)) = action {
         let _ = app.run(id, params);
     }
-    // The UCS pill (painted by the canvas, wide enough for a cut-short UCS name) opens the
-    // coordinate-system menu.
-    let pill = ui.interact(l.pill, ui.scope_id().with("viewcube_wcs"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
-    let pill = pill.on_hover_text("Coordinate system");
-    ucs_menu(app, egui::Popup::menu(&pill));
 }
 
 /// A small house, drawn in code.
@@ -161,21 +357,21 @@ const LABEL: f32 = 16.0;
 /// How close to an arm a pointer counts as on the icon, in points.
 const HIT: f32 = 8.0;
 
-/// Where the UCS icon is drawn: the point its arms start from, the screen directions of its X
-/// and Y arms (unit vectors: the current UCS's axes seen in the plan view) and whether the UCS is
-/// the World UCS (the icon then has a square at its corner).
+/// Where the UCS icon is drawn: the point its arms start from, the screen directions of its X,
+/// Y (and optional Z in 3D views) arms, and whether the UCS is the World UCS (square at corner).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconPlace {
     pub origin: Pos2,
     pub x: egui::Vec2,
     pub y: egui::Vec2,
+    pub z: Option<egui::Vec2>,
     pub world: bool,
 }
 
 impl IconPlace {
     /// The World UCS's icon at the lower-left corner of the drawing area.
     pub fn corner(canvas: Rect) -> IconPlace {
-        IconPlace { origin: pos2(canvas.left() + 36.0, canvas.bottom() - 34.0), x: vec2(1.0, 0.0), y: vec2(0.0, -1.0), world: true }
+        IconPlace { origin: pos2(canvas.left() + 36.0, canvas.bottom() - 34.0), x: vec2(1.0, 0.0), y: vec2(0.0, -1.0), z: None, world: true }
     }
 
     /// The icon for the current UCS: at its origin when UCSICON asks for that (ORigin) and the
@@ -183,22 +379,36 @@ impl IconPlace {
     /// `twist` is the view's twist (radians counterclockwise, `Xf::twist`).
     pub fn of(app: &CadApp, canvas: Rect, twist: f64, to_screen: impl Fn(cadcraft_geom::Vec2) -> Pos2) -> IconPlace {
         let u = app.session.input_ucs();
-        // An axis as the screen shows it: a twisted view (DVIEW TWist) turns the arms too.
-        let dir = |v: cadcraft_geom::Vec3, or: egui::Vec2| {
-            let t = if twist.is_finite() && twist != 0.0 { v.xy().rotate(twist) } else { v.xy() };
-            let d = vec2(t.x as f32, -(t.y as f32));
-            let l = d.length();
-            if l.is_finite() && l > 1e-6 { d / l } else { or }
+        let cam = app.session.camera3d();
+        let is_3d = app.session.space() == cadcraft_doc::Space::Model && !cam.is_plan_top();
+        let mut place = if is_3d {
+            let proj = |v: Vec3| {
+                let p2 = cam.project_vec(v);
+                let t = if twist.is_finite() && twist != 0.0 { p2.rotate(twist) } else { p2 };
+                let d = vec2(t.x as f32, -(t.y as f32));
+                if d.x.is_finite() && d.y.is_finite() { d } else { egui::Vec2::ZERO }
+            };
+            let uz = u.x.cross(u.y).normalized();
+            IconPlace::corner_turned_3d(canvas, proj(u.x), proj(u.y), Some(proj(uz)), u.is_world())
+        } else {
+            // An axis as the screen shows it: a twisted view (DVIEW TWist) turns the arms too.
+            let dir = |v: Vec3, or: egui::Vec2| {
+                let t = if twist.is_finite() && twist != 0.0 { v.xy().rotate(twist) } else { v.xy() };
+                let d = vec2(t.x as f32, -(t.y as f32));
+                let l = d.length();
+                if l.is_finite() && l > 1e-6 { d / l } else { or }
+            };
+            IconPlace::corner_turned(canvas, dir(u.x, vec2(1.0, 0.0)), dir(u.y, vec2(0.0, -1.0)), u.is_world())
         };
-        let mut place = IconPlace::corner_turned(canvas, dir(u.x, vec2(1.0, 0.0)), dir(u.y, vec2(0.0, -1.0)), u.is_world());
         // At the origin only where the screen shows the space the UCS belongs to (not from paper
         // space into an active viewport).
         let same_space = app.session.space() == app.session.layout_space();
         if app.session.ucsicon_bits() & 2 != 0 && same_space {
-            let at = to_screen(u.origin.xy());
+            let at = to_screen(if is_3d { cam.project(u.origin) } else { u.origin.xy() });
             let reach = ARM + LABEL;
             let inner = canvas.shrink(12.0);
-            if [at, at + place.x * reach, at + place.y * reach].iter().all(|p| p.x.is_finite() && p.y.is_finite() && inner.contains(*p)) {
+            let z_end = place.z.map(|z| at + z * reach).unwrap_or(at);
+            if [at, at + place.x * reach, at + place.y * reach, z_end].iter().all(|p| p.x.is_finite() && p.y.is_finite() && inner.contains(*p)) {
                 place.origin = at;
             }
         }
@@ -208,15 +418,21 @@ impl IconPlace {
     /// The icon with arms along `x` and `y` at the lower-left corner: placed so the arms and their
     /// labels take the corner the World UCS's icon does, whichever way they point.
     pub fn corner_turned(canvas: Rect, x: egui::Vec2, y: egui::Vec2, world: bool) -> IconPlace {
+        Self::corner_turned_3d(canvas, x, y, None, world)
+    }
+
+    fn corner_turned_3d(canvas: Rect, x: egui::Vec2, y: egui::Vec2, z: Option<egui::Vec2>, world: bool) -> IconPlace {
         let home = IconPlace::corner(canvas).origin;
         let reach = ARM + LABEL;
-        let (ends_x, ends_y) = ([0.0, x.x * reach, y.x * reach], [0.0, x.y * reach, y.y * reach]);
+        let zv = z.unwrap_or(egui::Vec2::ZERO);
+        let ends_x = [0.0, x.x * reach, y.x * reach, zv.x * reach];
+        let ends_y = [0.0, x.y * reach, y.y * reach, zv.y * reach];
         // The World icon's arms run right and up from `home`: shift so the turned arms' left and
         // bottom edges sit where those do.
         let left = ends_x.iter().copied().fold(0.0f32, f32::min);
         let bottom = ends_y.iter().copied().fold(0.0f32, f32::max);
         let origin = pos2(home.x - left, home.y - bottom);
-        IconPlace { origin: if origin.x.is_finite() && origin.y.is_finite() { origin } else { home }, x, y, world }
+        IconPlace { origin: if origin.x.is_finite() && origin.y.is_finite() { origin } else { home }, x, y, z, world }
     }
 
     /// The icon's arms out to their labels: the X arm and the Y arm, as screen segments.
@@ -228,11 +444,15 @@ impl IconPlace {
     /// Whether `p` is on the icon: within [`HIT`] of an arm (labels included), not merely in the
     /// box around a turned arm.
     pub fn hit(&self, p: Pos2) -> bool {
-        self.arms().iter().any(|[a, b]| {
-            let ab = *b - *a;
-            let t = if ab.length_sq() > 0.0 { ((p - *a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
-            (*a + ab * t - p).length() <= HIT
-        })
+        let near_seg = |[a, b]: [Pos2; 2]| {
+            let ab = b - a;
+            let t = if ab.length_sq() > 0.0 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+            (a + ab * t - p).length() <= HIT
+        };
+        if self.arms().iter().any(|seg| near_seg(*seg)) {
+            return true;
+        }
+        self.z.is_some_and(|z| z.length() > 0.15 && near_seg([self.origin, self.origin + z * (ARM + 20.0)]))
     }
 }
 
@@ -260,6 +480,12 @@ pub fn ucs_icon(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect, place: &IconP
     let rx = ui.interact(x, ui.scope_id().with("ucs_x"), sense);
     let ry = ui.interact(y, ui.scope_id().with("ucs_y"), sense);
     let mut resp = rx | ry;
+    if let Some(z) = place.z
+        && z.length() > 0.15
+    {
+        let zr = Rect::from_two_pos(place.origin, place.origin + z * (ARM + 20.0)).expand(HIT);
+        resp |= ui.interact(zr, ui.scope_id().with("ucs_z"), sense);
+    }
     if near {
         resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(format!("UCS icon: {}", ucs_label(app)));
     }
@@ -269,6 +495,11 @@ pub fn ucs_icon(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect, place: &IconP
         let p = ui.painter_at(canvas);
         p.line_segment([o, o + place.x * ARM], st);
         p.line_segment([o, o + place.y * ARM], st);
+        if let Some(z) = place.z
+            && z.length() > 0.15
+        {
+            p.line_segment([o, o + z * ARM], st);
+        }
     }
     // Opened with `Bool(true)`: a pointer-anchored popup records its position only then.
     let open = (resp.clicked() || resp.secondary_clicked()).then_some(egui::SetOpenCommand::Bool(true));
@@ -404,15 +635,54 @@ mod tests {
         let _ = app.run("zoom.in", json!({}));
         click(&mut app, &ctx, l.home.center(), egui::PointerButton::Primary);
         assert_eq!(view(&app), fitted, "Home zooms to extents");
-        // The ring explains that the 2D view can't rotate, and doesn't touch the drawing.
+        // Clicking the compass ring orbits the 3D view without touching the drawing.
         click(&mut app, &ctx, l.center + vec2(0.0, -l.ring), egui::PointerButton::Primary);
-        assert_eq!(app.session.log.last().map(String::as_str), Some(NO_TWIST));
+        assert!(!app.session.camera3d().is_plan_top(), "compass ring orbits out of Top view");
         assert!(app.session.pending_window.is_none());
+        // Home returns to Top view and zooms extents.
+        click(&mut app, &ctx, l.home.center(), egui::PointerButton::Primary);
+        assert!(app.session.camera3d().is_plan_top(), "Home returns to Top view");
         assert_eq!(view(&app), fitted);
         // A click in the drawing still reaches the drawing.
         let empty = canvas(&app).center() + vec2(0.0, -300.0);
         click(&mut app, &ctx, empty, egui::PointerButton::Primary);
         assert!(app.session.pending_window.is_some(), "an empty-space click starts a selection window");
+    }
+
+    #[test]
+    fn viewcube_3d_face_clicks_and_drag_orbit() {
+        let (mut app, ctx) = app_and_ctx();
+        let l = Layout::new(canvas(&app));
+        app.run("view.swiso", json!({})).unwrap();
+        frame(&mut app, &ctx, Vec::new());
+        let cam = app.session.camera3d();
+        let faces = project_faces(l.center, &cam);
+        let front = faces.iter().find(|f| f.cmd == "view.front").expect("FRONT face visible in SW iso");
+        click(&mut app, &ctx, front.center, egui::PointerButton::Primary);
+        assert_eq!(Camera3d::view_label(app.session.camera3d().view_dir), "Front");
+        assert!(app.session.pending_window.is_none());
+
+        // Dragging on the cube orbits smoothly without creating undo steps.
+        let before = app.session.camera3d().view_dir;
+        let m = egui::Modifiers::default();
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(l.center)]);
+        frame(&mut app, &ctx, vec![egui::Event::PointerButton { pos: l.center, button: egui::PointerButton::Primary, pressed: true, modifiers: m }]);
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(l.center + vec2(25.0, -15.0))]);
+        frame(&mut app, &ctx, vec![egui::Event::PointerButton { pos: l.center + vec2(25.0, -15.0), button: egui::PointerButton::Primary, pressed: false, modifiers: m }]);
+        assert!((app.session.camera3d().view_dir - before).len() > 0.05, "dragging cube orbits 3D camera");
+    }
+
+    #[test]
+    fn ucs_icon_projects_z_arm_in_3d_view() {
+        let (mut app, _ctx) = app_and_ctx();
+        let c = canvas(&app);
+        let to_screen = |p: cadcraft_geom::Vec2| pos2(c.center().x + p.x as f32, c.center().y - p.y as f32);
+        assert!(IconPlace::of(&app, c, 0.0, to_screen).z.is_none());
+        app.run("view.swiso", json!({})).unwrap();
+        let p = IconPlace::of(&app, c, 0.0, to_screen);
+        let z = p.z.expect("3D view includes Z arm");
+        assert!(z.y < -0.5, "Z arm points upward on screen in SW isometric: {z:?}");
+        assert!(p.hit(p.origin + z * 30.0));
     }
 
     #[test]
@@ -483,7 +753,7 @@ mod tests {
     #[test]
     fn ucs_icon_hits_follow_the_arms_not_their_boxes() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        let p = IconPlace { origin: pos2(200.0, 200.0), x: vec2(s, -s), y: vec2(-s, -s), world: false };
+        let p = IconPlace { origin: pos2(200.0, 200.0), x: vec2(s, -s), y: vec2(-s, -s), z: None, world: false };
         assert!(p.hit(p.origin) && p.hit(p.origin + p.x * 50.0) && p.hit(p.origin + p.y * (ARM + 20.0)));
         assert!(p.hit(p.origin + p.x * 30.0 + p.y * 7.0), "within reach of the X arm");
         // The X arm's box spans 200..257 across; its far corner is 40 points from the arm.

@@ -60,6 +60,9 @@ channel and MCP all reach the same commands. JSON calls never open dialogs.
 batches (`gpu.rs`). Tessellation tolerance follows the view. The R-tree (`spatial.rs`) is patched
 per changed store chunk after an edit, so picking stays near 0.001 ms at 200k entities. PNG, PDF,
 SVG and plot preview reuse the same display list through the CPU rasteriser or vector writers.
+Model space in non-Top views or non-`2dWireframe` visual styles projects through the orthographic
+3D camera (`Camera3d`) and painter's-algorithm renderer ([3D user guide](features/3d-visualization.md),
+[3D AI architecture reference](ai/3d-visualization.md)).
 
 ## Files
 

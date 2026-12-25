@@ -25,6 +25,11 @@ fn grid_index_ranges(wb: &Bounds2, minor: f64) -> Option<((i64, i64), (i64, i64)
 }
 
 pub(super) fn draw_grid(app: &CadApp, p: &egui::Painter, xf: &Xf) {
+    let cam = app.session.camera3d();
+    if app.session.space() == cadcraft_doc::Space::Model && !cam.is_plan_top() {
+        draw_grid_3d(app, p, xf, &cam);
+        return;
+    }
     let t = Tokens::get();
     let s = app.session.drafting_settings();
     let wb = xf.world_bounds();
@@ -68,6 +73,52 @@ pub(super) fn draw_grid(app: &CadApp, p: &egui::Painter, xf: &Xf) {
     let o = u.origin.xy();
     for (dir, color) in [(u.x.xy(), t.axis_x), (u.y.xy(), t.axis_y)] {
         if let Some(seg) = clip_infinite(xf, o, dir, false) {
+            p.line_segment(seg, Stroke::new(1.0, color));
+        }
+    }
+}
+
+/// Project the UCS XY ground grid and 3D X/Y/Z axes in non-Top 3D views.
+fn draw_grid_3d(app: &CadApp, p: &egui::Painter, xf: &Xf, cam: &cadcraft_geom::Camera3d) {
+    let t = Tokens::get();
+    let s = app.session.drafting_settings();
+    let u = app.session.input_ucs();
+    let ux = u.x.normalized();
+    let uy = u.y.normalized();
+    let uz = ux.cross(uy).normalized();
+
+    if s.gridmode && cam.view_dir.dot(uz).abs() > 0.04 {
+        let major_n = i64::from(s.gridmajor.max(1));
+        let unit = if s.gridunit.x == 0.0 { s.snapunit.x } else { s.gridunit.x };
+        let minor = adaptive(unit, xf.scale, 14.0);
+        let center3 = cam.unproject_to_plane(xf.center, u.origin, uz).unwrap_or(u.origin);
+        let rel = center3 - u.origin;
+        let cx = (rel.dot(ux) / minor).round() as i64;
+        let cy = (rel.dot(uy) / minor).round() as i64;
+        let diag = f64::from(xf.rect.width().hypot(xf.rect.height())) / xf.scale.max(1e-12);
+        let half = ((diag * 0.65) / minor).ceil().clamp(4.0, 40.0) as i64;
+        let (x0, x1) = (cx.saturating_sub(half), cx.saturating_add(half));
+        let (y0, y1) = (cy.saturating_sub(half), cy.saturating_add(half));
+        let pt = |gx: i64, gy: i64| xf.to_screen(cam.project(u.origin + ux * (gx as f64 * minor) + uy * (gy as f64 * minor)));
+        let mut lines = Vec::with_capacity(((x1 - x0 + y1 - y0 + 2).max(0)) as usize);
+        for i in x0..=x1 {
+            let color = if i.rem_euclid(major_n) == 0 { t.grid_major } else { t.grid_minor };
+            lines.push(Shape::line_segment([pt(i, y0), pt(i, y1)], Stroke::new(1.0, color)));
+        }
+        for j in y0..=y1 {
+            let color = if j.rem_euclid(major_n) == 0 { t.grid_major } else { t.grid_minor };
+            lines.push(Shape::line_segment([pt(x0, j), pt(x1, j)], Stroke::new(1.0, color)));
+        }
+        p.extend(lines);
+    }
+
+    let o2 = cam.project(u.origin);
+    let z_col = egui::Color32::from_rgb(0x4c, 0x8b, 0xf5);
+    for (axis, color) in [(ux, t.axis_x), (uy, t.axis_y), (uz, z_col)] {
+        let dir2 = cam.project_vec(axis);
+        if dir2.len() > 1e-6
+            && let Some(seg) = clip_infinite(xf, o2, dir2, false)
+        {
             p.line_segment(seg, Stroke::new(1.0, color));
         }
     }

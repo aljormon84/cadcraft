@@ -1,8 +1,42 @@
+use cadcraft_geom::{Camera3d, Vec3};
+
 use super::{Bounds2, Result, Session, Space, Vec2, View};
 use crate::view::{Refused, with_margin};
 
 impl Session {
     // ---------------- views ----------------
+
+    /// Active 3D orthographic camera (`VIEWDIR` and `TARGET`).
+    pub fn camera3d(&self) -> Camera3d {
+        match self.doc() {
+            Ok(d) => Camera3d::from_view_dir(d.header.view_dir(), d.header.target()),
+            Err(_) => Camera3d::TOP,
+        }
+    }
+
+    /// Active visual style (`VSCURRENT`).
+    pub fn visual_style(&self) -> String {
+        self.doc().map(|d| d.header.visual_style()).unwrap_or_else(|_| "2dWireframe".into())
+    }
+
+    /// True while an interactive 3D Orbit command (`3dorbit` or `3dforbit`) is running.
+    pub fn orbit_active(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| matches!(r.id.as_str(), "3dorbit" | "3dforbit"))
+    }
+
+    /// Quietly orbit the 3D view direction by `(delta_az, delta_el)` radians (mouse drag).
+    pub fn orbit_quiet(&mut self, delta_az: f64, delta_el: f64) {
+        let cur = self.camera3d().view_dir;
+        let next = Camera3d::orbit(cur, delta_az, delta_el);
+        self.set_view_dir_quiet(next);
+    }
+
+    /// Quietly set the 3D view direction (`VIEWDIR`) without adding an undo step.
+    pub fn set_view_dir_quiet(&mut self, dir: Vec3) {
+        if let Ok(st) = self.state_mut() {
+            st.set_view_dir_quiet(dir);
+        }
+    }
 
     /// The limits of the space being edited: the sheet in paper space, else LIMMIN/LIMMAX.
     pub fn zoom_limits(&self) -> Result<Bounds2> {
@@ -22,7 +56,15 @@ impl Session {
     /// message.
     pub fn zoom_extents(&mut self) -> Result<Option<&'static str>> {
         let space = self.space();
-        let ext = self.doc()?.extents(&space);
+        let ext = {
+            let d = self.doc()?;
+            let cam = Camera3d::from_view_dir(d.header.view_dir(), d.header.target());
+            if space == Space::Model && !cam.is_plan_top() {
+                cadcraft_render::projected_extents(d, &cam)
+            } else {
+                d.extents(&space)
+            }
+        };
         let (w, h) = self.viewport_px;
         let ext = if ext.is_empty() { self.zoom_limits()? } else { ext };
         let st = self.state_mut()?;

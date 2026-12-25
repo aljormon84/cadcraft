@@ -178,6 +178,9 @@ pub fn run_preset_view(s: &mut Session, dir: Vec3) -> Result<Value> {
     }
     let norm = dir.normalized();
     s.doc_mut()?.header.set_view_dir(norm);
+    if !s.doc()?.model.is_empty() {
+        let _ = s.zoom_extents();
+    }
     Ok(json!({ "direction": [norm.x, norm.y, norm.z] }))
 }
 

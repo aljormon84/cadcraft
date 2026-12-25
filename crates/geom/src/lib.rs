@@ -9,6 +9,7 @@
 
 pub mod bool2d;
 mod bounds;
+mod camera;
 mod curve;
 mod fillet;
 mod intersect;
@@ -21,6 +22,7 @@ mod spline_fit;
 mod vec;
 
 pub use bounds::Bounds2;
+pub use camera::Camera3d;
 pub use curve::{
     Arc, Circle, Ellipse, Line, LoopMoments, MAX_TESSELLATED_POINTS, PolyVertex, Polyline, Segment, arc_to_bulge, bulge_to_arc, point_in_polygon,
     polygon_centroid, segments_at_length, segments_length_of, shoelace,

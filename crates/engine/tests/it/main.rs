@@ -335,3 +335,4 @@ mod sync_phase3;
 mod sync_phase4;
 mod sync_phase5;
 mod vertexedit;
+mod view3d_milestone1;

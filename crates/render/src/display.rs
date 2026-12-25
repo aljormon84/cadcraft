@@ -123,6 +123,9 @@ pub struct DisplayList {
     /// Plot style end, join and fill style per primitive (parallel to `prims`; missing entries
     /// are "use object"), turned into geometry by [`pen::apply`].
     pub pens: Vec<Pen>,
+    /// True when the list was built by the 3D painter's-algorithm renderer and its interleaved
+    /// face fills and edges must preserve primitive draw order on the GPU (`MeshData::breaks`).
+    pub depth_ordered: bool,
 }
 
 /// A glyph of plotted text: the font glyph and, in world coordinates, where it sits. It is

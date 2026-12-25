@@ -1,10 +1,12 @@
 use super::display::{DisplayList, Kind, NO_LAYER, PlotText, VIEWPORT_CONTENT};
 use super::draw::entity;
+use super::view3d::{VisualStyle, build_3d};
 use super::viewports::{MAX_VIEWPORTS, viewport};
 use super::{
     Bounds2, Builder, Color, Ctx, Drawing, Entity, EntityKind, Fade, Handle, Lineweight, MAX_DASH_ELEMENTS, MAX_DISPLAY_POINTS, MAX_DISPLAY_PRIMS,
     Mat3, Space, Vec2, paper, pen, plotstyle, point,
 };
+use cadcraft_geom::Camera3d;
 
 /// Build options.
 #[derive(Clone, Debug)]
@@ -188,6 +190,15 @@ pub(crate) fn build_space_within(
         ole_keys: Default::default(),
     };
     b.list.sheet = sheet;
+    if matches!(space, Space::Model) {
+        let cam = Camera3d::from_view_dir(d.header.view_dir(), d.header.target());
+        let style = VisualStyle::parse(&d.header.visual_style());
+        if !cam.is_plan_top() || style != VisualStyle::Wireframe2d {
+            build_3d(&mut b, d, &cam, style);
+            twist_view(&mut b.list, opts);
+            return b.list;
+        }
+    }
     if let Some(store) = d.space(space) {
         let paper = matches!(space, Space::Paper(_));
         // A layout's paper-space viewport (id 1) freezes layers for the layout's own objects, as

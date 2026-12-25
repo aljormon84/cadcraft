@@ -271,6 +271,7 @@ pub fn build_mesh_until(list: &DisplayList, origin: Vec2, bg: Rgb, weights: Weig
         breaks: Vec::new(),
         uploaded: None,
     };
+    let (mut last_break_lines, mut last_break_quads) = (0usize, 0usize);
     for (i, prim) in list.prims.iter().enumerate() {
         if i.is_multiple_of(PRIMS_PER_ASK) && cancelled() {
             return None;
@@ -297,6 +298,13 @@ pub fn build_mesh_until(list: &DisplayList, origin: Vec2, bg: Rgb, weights: Weig
                 }
             },
             Kind::Tris => {
+                // In depth-ordered 3D views, flush earlier edges before closer face triangles so
+                // nearer faces occlude edges behind them.
+                if list.depth_ordered && (m.line_vertices() > last_break_lines || m.quad_instances() > last_break_quads) {
+                    m.breaks.push([m.tri_vertices(), m.line_vertices(), m.quad_instances()]);
+                    last_break_lines = m.line_vertices();
+                    last_break_quads = m.quad_instances();
+                }
                 for t in pts.as_chunks::<3>().0 {
                     for q in t {
                         push_vertex(&mut m.tris, rel(*q, origin), col);
@@ -305,6 +313,8 @@ pub fn build_mesh_until(list: &DisplayList, origin: Vec2, bg: Rgb, weights: Weig
             }
             Kind::Mask => {
                 m.breaks.push([m.tri_vertices(), m.line_vertices(), m.quad_instances()]);
+                last_break_lines = m.line_vertices();
+                last_break_quads = m.quad_instances();
                 // The background colour with the wipeout's own transparency: 0 % hides what is
                 // under it, 50 % fades it to half, as AutoCAD draws a transparent wipeout.
                 let mask = premultiplied(bg, prim.alpha());
@@ -1373,5 +1383,14 @@ mod tests {
         assert_eq!(batch_ranges([4, 4], 4..8), vec![(1, 0..4)]);
         assert!(batch_ranges([4, 4], 3..3).is_empty());
         assert!(batch_ranges([], 0..5).is_empty());
+    }
+
+    #[test]
+    fn depth_ordered_3d_list_inserts_breaks_between_edges_and_closer_faces() {
+        let mut l = list();
+        assert!(build_mesh(&l, Vec2::ZERO, Rgb(0, 0, 0), Weights::Off).breaks.is_empty());
+        l.depth_ordered = true;
+        let m = build_mesh(&l, Vec2::ZERO, Rgb(0, 0, 0), Weights::Off);
+        assert_eq!(m.breaks, vec![[0, 4, 0]], "closer 3D face flushes earlier edges first");
     }
 }

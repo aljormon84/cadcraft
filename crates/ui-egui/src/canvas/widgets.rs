@@ -31,7 +31,7 @@ pub(super) fn draw_tiles(app: &CadApp, ui: &egui::Ui, tiles: &[(Rect, cadcraft_e
         if let Some(list) = &app.canvas.list {
             draw_list(&p, &xf, list, bg, weights(&app.session, xf.scale));
         }
-        viewport_label(&p, *r);
+        viewport_label(app, &p, *r);
     }
     let p = ui.painter();
     for (r, tile) in tiles {
@@ -49,29 +49,49 @@ pub(super) fn draw_lock(p: &egui::Painter, c: Pos2, color: Color32) {
     ));
 }
 
-/// The UCS icon: its X and Y arms along the current UCS's axes, with a square at the corner for
-/// the World UCS.
+/// The UCS icon: its X and Y arms along the current UCS's axes (plus blue Z in 3D views),
+/// with a square at the corner for the World UCS.
 pub(super) fn draw_ucs_icon(p: &egui::Painter, at: &crate::viewcube::IconPlace) {
     let t = Tokens::get();
     let (o, x, y) = (at.origin, at.x, at.y);
     let arm = crate::viewcube::ARM;
-    let st = Stroke::new(1.0, t.canvas_ink);
-    p.line_segment([o, o + x * arm], st);
-    p.line_segment([o, o + y * arm], st);
-    if at.world {
+    let is_3d = at.z.is_some();
+    let (cx, cy) = if is_3d { (t.axis_x, t.axis_y) } else { (t.canvas_ink, t.canvas_ink) };
+    let w = if is_3d { 1.3 } else { 1.0 };
+    let f = egui::FontId::proportional(13.0);
+    if !is_3d || x.length() > 0.15 {
+        p.line_segment([o, o + x * arm], Stroke::new(w, cx));
+        p.text(o + x * (arm + 10.0), egui::Align2::CENTER_CENTER, crate::tl!("X"), f.clone(), cx);
+    }
+    if !is_3d || y.length() > 0.15 {
+        p.line_segment([o, o + y * arm], Stroke::new(w, cy));
+        p.text(o + y * (arm + 10.0), egui::Align2::CENTER_CENTER, crate::tl!("Y"), f.clone(), cy);
+    }
+    if at.world && (!is_3d || (x.x * y.y - x.y * y.x).abs() > 0.15) {
         let h = 4.5;
         let square = vec![o + (x + y) * h, o + (x - y) * h, o - (x + y) * h, o - (x - y) * h];
-        p.add(Shape::closed_line(square, st));
+        p.add(Shape::closed_line(square, Stroke::new(1.0, t.canvas_ink)));
     }
-    let f = egui::FontId::proportional(13.0);
-    p.text(o + x * (arm + 10.0), egui::Align2::CENTER_CENTER, crate::tl!("X"), f.clone(), t.canvas_ink);
-    p.text(o + y * (arm + 10.0), egui::Align2::CENTER_CENTER, crate::tl!("Y"), f, t.canvas_ink);
+    if let Some(z) = at.z
+        && z.length() > 0.15
+    {
+        let z_col = Color32::from_rgb(0x4c, 0x8b, 0xf5);
+        p.line_segment([o, o + z * arm], Stroke::new(1.3, z_col));
+        p.text(o + z * (arm + 10.0), egui::Align2::CENTER_CENTER, "Z", f, z_col);
+    }
 }
 
-pub(super) fn viewport_label(p: &egui::Painter, rect: Rect) {
+pub(super) fn viewport_label(app: &CadApp, p: &egui::Painter, rect: Rect) {
     let t = Tokens::get();
     let at = pos2(rect.left() + 10.0, rect.top() + 8.0);
-    p.text(at, egui::Align2::LEFT_TOP, crate::tl!("+  |  Top  |  2D Wireframe"), crate::theme::small(), t.canvas_ink);
+    let cam = app.session.camera3d();
+    let style = cadcraft_render::VisualStyle::parse(&app.session.visual_style());
+    let text = if app.session.space() != cadcraft_doc::Space::Model || (cam.is_plan_top() && style == cadcraft_render::VisualStyle::Wireframe2d) {
+        crate::tl!("+  |  Top  |  2D Wireframe").to_string()
+    } else {
+        format!("+  |  {}  |  {}", cadcraft_geom::Camera3d::view_label(cam.view_dir), style.display_name())
+    };
+    p.text(at, egui::Align2::LEFT_TOP, text, crate::theme::small(), t.canvas_ink);
 }
 
 pub(super) fn draw_viewcube(app: &mut CadApp, ui: &mut egui::Ui, rect: Rect) {
