@@ -97,7 +97,9 @@
   (also Options ▸ Open and Save, `saveVersion`, default 2018) sets the version Save As and
   Export write, for opened drawings too; Save (QSAVE) of an opened file keeps its own version,
   subject to supported-version mapping and the DWG minimum. SAVEAS `version` overrides this choice and is remembered for later
-  saves. Export to SVG, PNG and JPEG today.
+  saves. Export to SVG, PNG and JPEG today. Binary `.msr` files (polygons, point patterns, markers,
+  and paged triangulated surfaces) can also be opened directly and converted to DXF/DWG/PNG
+  ([MSR guide](docs/features/msr-format.md), [MSR AI spec](docs/ai/msr-format.md)).
 - **Fast and native.** Pure Rust and egui, no Electron, no web view. One binary on macOS
   (Apple silicon and Intel), Windows, Linux and FreeBSD, plus a WebAssembly build for the browser.
 - **Built for agents.** Every menu item, tool and prompt is a command. Agents can type at the

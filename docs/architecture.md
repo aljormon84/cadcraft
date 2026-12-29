@@ -82,6 +82,9 @@ necessarily R2000. DWG defaults to at least 2004 to retain true colours, transpa
 styles and gradients; an explicit save version can still request 2000. CADCraft-only data
 (constraints, associativity details, table flags) travels in xdata under our own application
 name. Detail and gaps: [file-format-parity.md](file-format-parity.md).
+Binary `.msr` files (standard tagged polygons/markers/point patterns and 1024-byte paged
+triangulated surfaces) are read directly through `io::msr` into native CAD entities with extensible
+metadata preservation ([MSR user guide](features/msr-format.md), [MSR AI spec](ai/msr-format.md)).
 
 ## Agent control
 

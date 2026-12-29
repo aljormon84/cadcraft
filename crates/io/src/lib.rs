@@ -18,6 +18,8 @@ mod dxf_read;
 mod dxf_table;
 mod dxf_write;
 mod dxf_xref;
+/// Extensible `.msr` binary resource reader and general CAD converter.
+pub mod msr;
 pub mod pdf;
 pub mod pdf_read;
 pub mod plotter;
@@ -109,7 +111,7 @@ pub fn read_recovering(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> 
     match read(bytes, &name) {
         Ok(d) => Ok(d),
         Err(first_err) => {
-            if craft_dwg::is_dwg(bytes) || matches!(Format::from_path(name.as_ref()), Some(Format::Svg | Format::Svgz)) {
+            if craft_dwg::is_dwg(bytes) || msr::is_msr(bytes) || matches!(Format::from_path(name.as_ref()), Some(Format::Svg | Format::Svgz)) {
                 return Err(first_err);
             }
             let text = String::from_utf8_lossy(bytes);
@@ -176,6 +178,17 @@ fn read_source_with(bytes: &[u8], name: &Path, control: &ReadControl) -> Result<
         stop()?;
         d.read_notes = notes.into_iter().map(|note| cadcraft_dwg_message(&note)).collect();
         return Ok((d, Some(dxf)));
+    }
+    if msr::is_msr(bytes) || ext(name) == "msr" {
+        let d = msr::read_msr_controlled(bytes, control).map_err(|e| {
+            if control.cancelled() {
+                IoError::Cancelled
+            } else {
+                IoError::Format(e)
+            }
+        })?;
+        stop()?;
+        return Ok((d, None));
     }
     let d = match (Format::from_path(name), ext(name).as_str()) {
         (Some(Format::Svg | Format::Svgz), _) => svg_read::read(bytes),
