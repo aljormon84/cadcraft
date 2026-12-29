@@ -292,9 +292,108 @@ pub fn read_stl(bytes: &[u8]) -> Result<Drawing, String> {
     Ok(stl_to_drawing(&doc))
 }
 
+/// Export model-space meshes and 3D polylines to Wavefront OBJ (`.obj`).
+pub fn write_obj(d: &Drawing) -> Vec<u8> {
+    use std::fmt::Write;
+
+    let (meshes, polylines, _) = super::extract_geometry(d);
+    let mut out = String::from("# Exported from CADCraft\n");
+    let mut vert_base = 1usize;
+
+    for mesh in &meshes {
+        let _ = writeln!(out, "o {}", sanitize_layer(&mesh.layer, "OBJ_MESH"));
+        for v in &mesh.vertices {
+            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z);
+        }
+        for &[a, b, c] in &mesh.faces {
+            let _ = writeln!(out, "f {} {} {}", vert_base + a as usize, vert_base + b as usize, vert_base + c as usize);
+        }
+        vert_base += mesh.vertices.len();
+    }
+
+    for pl in &polylines {
+        let _ = writeln!(out, "o {}", sanitize_layer(&pl.layer, "OBJ_LINES"));
+        let start = vert_base;
+        for p in &pl.points {
+            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z);
+        }
+        let _ = write!(out, "l");
+        for i in 0..pl.points.len() {
+            let _ = write!(out, " {}", start + i);
+        }
+        if pl.closed {
+            let _ = write!(out, " {start}");
+        }
+        out.push('\n');
+        vert_base += pl.points.len();
+    }
+
+    out.into_bytes()
+}
+
+/// Export model-space triangulated meshes to binary STL (`.stl`).
+pub fn write_stl_binary(d: &Drawing) -> Vec<u8> {
+    let (meshes, _, _) = super::extract_geometry(d);
+    let total_tris: usize = meshes.iter().map(|m| m.faces.len()).sum();
+    let count = u32::try_from(total_tris).unwrap_or(u32::MAX);
+
+    let mut out = Vec::with_capacity(84 + (count as usize).saturating_mul(50));
+    let mut header = [0u8; 80];
+    let tag = b"CADCraft Binary STL Export";
+    header[..tag.len()].copy_from_slice(tag);
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&count.to_le_bytes());
+
+    let mut written = 0u32;
+    for mesh in &meshes {
+        for &[a, b, c] in &mesh.faces {
+            if written >= count {
+                break;
+            }
+            let (Some(&va), Some(&vb), Some(&vc)) = (
+                mesh.vertices.get(a as usize),
+                mesh.vertices.get(b as usize),
+                mesh.vertices.get(c as usize),
+            ) else {
+                continue;
+            };
+            let n = (vb - va).cross(vc - va);
+            let nl = n.len();
+            let normal = if nl > 1e-12 { n / nl } else { Vec3::Z };
+            for vec in [normal, va, vb, vc] {
+                out.extend_from_slice(&(vec.x as f32).to_le_bytes());
+                out.extend_from_slice(&(vec.y as f32).to_le_bytes());
+                out.extend_from_slice(&(vec.z as f32).to_le_bytes());
+            }
+            out.extend_from_slice(&0u16.to_le_bytes());
+            written += 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrips_obj_and_binary_stl_export() {
+        let mut d = Drawing::new_metric();
+        super::super::add_polyface(
+            &mut d,
+            "TOPO_MESH",
+            vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 4.0)],
+            &[[0, 1, 2]],
+            Vec::new(),
+        );
+        let obj = write_obj(&d);
+        let re_obj = read_obj(&obj).expect("re-read obj");
+        assert_eq!(re_obj.model.len(), 1);
+
+        let stl = write_stl_binary(&d);
+        let re_stl = read_stl(&stl).expect("re-read stl");
+        assert_eq!(re_stl.model.len(), 1);
+    }
 
     #[test]
     fn parses_obj_with_quads_and_negative_indices() {

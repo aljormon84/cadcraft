@@ -373,7 +373,30 @@ pub fn write_framed_noted_with_svg(
             let o = PdfOptions { compress: true, window, model_view: Some((0.0, cadcraft_geom::Vec2::ZERO)), ..PdfOptions::default() };
             pdf::pdf_noted(d, &Space::Model, &o)?
         }
-        _ => return Err(IoError::Unsupported(ext(name))),
+        _ => match ext(name).as_str() {
+            "omf" => (mining::omf::write_omf(d).map_err(IoError::Format)?, 0),
+            "str" => (mining::surpac::write_surpac_str(d), 0),
+            "dtm" => {
+                let (dtm_bytes, _str_bytes) = mining::surpac::write_surpac_dtm_pair(d);
+                notes.push("Surpac .dtm exported; save a matching .str file with the same base name to keep vertex coordinates paired.".to_owned());
+                (dtm_bytes, 0)
+            }
+            "tri" | "tin" => (mining::gems::write_gems(d), 0),
+            "landxml" | "xml" => (mining::landxml::write_landxml(d), 0),
+            "obj" => (mining::mesh_std::write_obj(d), 0),
+            "stl" => (mining::mesh_std::write_stl_binary(d), 0),
+            "csv" | "asc" => {
+                let stem = name.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                if stem.ends_with("tr") || stem.ends_with("_tri") {
+                    (mining::datamine::write_datamine_wireframe_csv(d).1, 0)
+                } else if stem.ends_with("pt") {
+                    (mining::datamine::write_datamine_wireframe_csv(d).0, 0)
+                } else {
+                    (mining::datamine::write_datamine_strings_csv(d), 0)
+                }
+            }
+            other => return Err(IoError::Unsupported(other.to_string())),
+        },
     };
     notes.extend(undashed_note(undashed));
     Ok((bytes, notes))

@@ -180,10 +180,56 @@ pub fn read_gems(bytes: &[u8]) -> Result<Drawing, String> {
     Ok(gems_to_drawing(&parse_gems_ascii(bytes)?))
 }
 
+/// Export model-space triangulated meshes to GEMS ASCII `.tri`/`.tin` format.
+pub fn write_gems(d: &Drawing) -> Vec<u8> {
+    use std::fmt::Write;
+
+    let (meshes, _, _) = super::extract_geometry(d);
+    let mut out = String::new();
+    let name = meshes.first().map(|m| m.layer.as_str()).unwrap_or("GEMS_SURFACE");
+    let _ = writeln!(out, "{name}");
+
+    let mut all_verts = Vec::new();
+    let mut all_faces = Vec::new();
+    for mesh in &meshes {
+        let base = all_verts.len() as u32;
+        all_verts.extend_from_slice(&mesh.vertices);
+        for &[a, b, c] in &mesh.faces {
+            all_faces.push([base + a + 1, base + b + 1, base + c + 1]);
+        }
+    }
+
+    let _ = writeln!(out, "VERTICES");
+    for (idx, v) in all_verts.iter().enumerate() {
+        let _ = writeln!(out, "{}, {:.6}, {:.6}, {:.6}", idx + 1, v.x, v.y, v.z);
+    }
+    let _ = writeln!(out, "TRIANGLES");
+    for (idx, &[a, b, c]) in all_faces.iter().enumerate() {
+        let _ = writeln!(out, "{}, {a}, {b}, {c}", idx + 1);
+    }
+    let _ = writeln!(out, "END");
+    out.into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cadcraft_doc::EntityKind;
+
+    #[test]
+    fn roundtrips_gems_export() {
+        let mut d = Drawing::new_metric();
+        super::super::add_polyface(
+            &mut d,
+            "PIT_TIN",
+            vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 1.0), Vec3::new(5.0, 10.0, 2.0)],
+            &[[0, 1, 2]],
+            Vec::new(),
+        );
+        let bytes = write_gems(&d);
+        let re = read_gems(&bytes).expect("re-read gems");
+        assert_eq!(re.model.len(), 1);
+    }
 
     #[test]
     fn parses_gems_tri_ascii_into_polyface_mesh() {

@@ -338,9 +338,122 @@ pub fn read_surpac_dtm(bytes: &[u8], path: &Path) -> Result<Drawing, String> {
     Err("Surpac .dtm requires its companion .str file in the same folder (or use surpac_dtm_to_drawing)".into())
 }
 
+/// Export model-space polylines, points, and mesh vertices as a Surpac ASCII `.str` file.
+///
+/// Coordinates are written in Surpac's `String#, Y (Northing), X (Easting), Z (Elevation), Desc` order.
+pub fn write_surpac_str(d: &Drawing) -> Vec<u8> {
+    use std::fmt::Write;
+
+    let (meshes, polylines, points) = super::extract_geometry(d);
+    let mut out = String::new();
+    let _ = writeln!(out, "CADCRAFT,2026-01-01,Exported from CADCraft,");
+    let _ = writeln!(out, "0,0.000,0.000,0.000,0.000,0.000,0.000");
+
+    let mut next_str_id = 1u32;
+    for pl in &polylines {
+        let sid = next_str_id;
+        next_str_id = next_str_id.saturating_add(1);
+        for p in &pl.points {
+            let _ = writeln!(out, "{sid},{:.6},{:.6},{:.6},{}", p.y, p.x, p.z, pl.layer);
+        }
+        if pl.closed
+            && let Some(first) = pl.points.first()
+        {
+            let _ = writeln!(out, "{sid},{:.6},{:.6},{:.6},{}", first.y, first.x, first.z, pl.layer);
+        }
+        let _ = writeln!(out, "0,0.000,0.000,0.000,");
+    }
+
+    for pt in &points {
+        let sid = next_str_id;
+        next_str_id = next_str_id.saturating_add(1);
+        let _ = writeln!(out, "{sid},{:.6},{:.6},{:.6},{}", pt.position.y, pt.position.x, pt.position.z, pt.layer);
+        let _ = writeln!(out, "0,0.000,0.000,0.000,");
+    }
+
+    for mesh in &meshes {
+        let sid = next_str_id;
+        next_str_id = next_str_id.saturating_add(1);
+        for v in &mesh.vertices {
+            let _ = writeln!(out, "{sid},{:.6},{:.6},{:.6},{}", v.y, v.x, v.z, mesh.layer);
+        }
+        let _ = writeln!(out, "0,0.000,0.000,0.000,");
+    }
+
+    let _ = writeln!(out, "0,0.000,0.000,0.000,END");
+    out.into_bytes()
+}
+
+/// Export model-space triangulated meshes as a paired Surpac ASCII `(.dtm, .str)` tuple.
+pub fn write_surpac_dtm_pair(d: &Drawing) -> (Vec<u8>, Vec<u8>) {
+    use std::fmt::Write;
+
+    let (meshes, _, _) = super::extract_geometry(d);
+    let mut str_out = String::new();
+    let _ = writeln!(str_out, "CADCRAFT,2026-01-01,Exported DTM vertices,");
+    let _ = writeln!(str_out, "0,0.000,0.000,0.000,0.000,0.000,0.000");
+
+    let mut dtm_out = String::new();
+    let _ = writeln!(dtm_out, "CADCRAFT,2026-01-01,Exported DTM triangles,");
+
+    let mut tri_id = 1usize;
+    for (obj_idx, mesh) in meshes.iter().enumerate() {
+        let sid = obj_idx + 1;
+        for v in &mesh.vertices {
+            let _ = writeln!(str_out, "{sid},{:.6},{:.6},{:.6},{}", v.y, v.x, v.z, mesh.layer);
+        }
+        let _ = writeln!(str_out, "0,0.000,0.000,0.000,");
+
+        let _ = writeln!(dtm_out, "OBJECT,{sid}");
+        let _ = writeln!(dtm_out, "TRISOLATION,{}", mesh.layer);
+        for &[a, b, c] in &mesh.faces {
+            let pa = (a as usize) + 1;
+            let pb = (b as usize) + 1;
+            let pc = (c as usize) + 1;
+            let _ = writeln!(dtm_out, "{tri_id},{sid},{pa},{sid},{pb},{sid},{pc}");
+            tri_id += 1;
+        }
+    }
+    let _ = writeln!(str_out, "0,0.000,0.000,0.000,END");
+    let _ = writeln!(dtm_out, "0,0,0,0,0,0,0");
+    let _ = writeln!(dtm_out, "END");
+
+    (dtm_out.into_bytes(), str_out.into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrips_surpac_str_and_dtm_export() {
+        let mut d = Drawing::new_metric();
+        super::super::add_polyface(
+            &mut d,
+            "TOPO_PIT",
+            vec![Vec3::new(100.0, 200.0, 10.0), Vec3::new(110.0, 200.0, 12.0), Vec3::new(105.0, 210.0, 15.0)],
+            &[[0, 1, 2]],
+            Vec::new(),
+        );
+        let _ = d.add(
+            &Space::Model,
+            Common { layer: "CONTOUR_10".into(), ..Common::default() },
+            EntityKind::Polyline3d(Polyline3d {
+                points: vec![Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0), Vec3::new(10.0, 10.0, 10.0)],
+                closed: true,
+            }),
+        );
+
+        let str_bytes = write_surpac_str(&d);
+        let re_str = read_surpac_str(&str_bytes).expect("re-read str");
+        assert!(!re_str.model.is_empty());
+
+        let (dtm_bytes, companion_str) = write_surpac_dtm_pair(&d);
+        let parsed_str = parse_surpac_str(&companion_str).expect("parse companion str");
+        let parsed_dtm = parse_surpac_dtm(&dtm_bytes).expect("parse dtm");
+        let re_dtm = surpac_dtm_to_drawing(&parsed_str, &parsed_dtm).expect("combine dtm");
+        assert_eq!(re_dtm.model.len(), 1);
+    }
 
     #[test]
     fn parses_surpac_str_and_paired_dtm_into_3d_drawing() {

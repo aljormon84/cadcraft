@@ -17,9 +17,110 @@ pub mod mesh_std;
 pub mod omf;
 pub mod surpac;
 
+use std::collections::BTreeMap;
+
 use cadcraft_doc::{Common, Drawing, EntityKind, Layer, PolyfaceMesh, RawTag, Space};
 use cadcraft_geom::Vec3;
 use serde::Serialize;
+
+/// Extracted triangulated mesh grouped by layer for export.
+#[derive(Debug, Clone)]
+pub(crate) struct ExtractedMesh {
+    pub layer: String,
+    pub vertices: Vec<Vec3>,
+    pub faces: Vec<[u32; 3]>,
+}
+
+/// Extracted 3D polyline grouped by layer for export.
+#[derive(Debug, Clone)]
+pub(crate) struct ExtractedPolyline {
+    pub layer: String,
+    pub points: Vec<Vec3>,
+    pub closed: bool,
+}
+
+/// Extracted 3D point for export.
+#[derive(Debug, Clone)]
+pub(crate) struct ExtractedPoint {
+    pub layer: String,
+    pub position: Vec3,
+}
+
+/// Collect model-space meshes, 3D polylines, and points from a [`Drawing`] for export.
+pub(crate) fn extract_geometry(d: &Drawing) -> (Vec<ExtractedMesh>, Vec<ExtractedPolyline>, Vec<ExtractedPoint>) {
+    let mut meshes = Vec::new();
+    let mut face3d_by_layer: BTreeMap<String, (Vec<Vec3>, Vec<[u32; 3]>)> = BTreeMap::new();
+    let mut polylines = Vec::new();
+    let mut points = Vec::new();
+
+    for ent in d.model.iter() {
+        let layer = ent.common.layer.clone();
+        match &ent.kind {
+            EntityKind::PolyfaceMesh(pm) => {
+                let mut faces = Vec::with_capacity(pm.faces.len());
+                for f in &pm.faces {
+                    let v0 = f[0].unsigned_abs().checked_sub(1);
+                    let v1 = f[1].unsigned_abs().checked_sub(1);
+                    let v2 = f[2].unsigned_abs().checked_sub(1);
+                    let v3 = if f[3] != 0 { f[3].unsigned_abs().checked_sub(1) } else { None };
+                    if let (Some(a), Some(b), Some(c)) = (v0, v1, v2)
+                        && (a as usize) < pm.vertices.len()
+                        && (b as usize) < pm.vertices.len()
+                        && (c as usize) < pm.vertices.len()
+                    {
+                        faces.push([a, b, c]);
+                        if let Some(d_idx) = v3
+                            && d_idx != c
+                            && d_idx != a
+                            && (d_idx as usize) < pm.vertices.len()
+                        {
+                            faces.push([a, c, d_idx]);
+                        }
+                    }
+                }
+                if !pm.vertices.is_empty() && !faces.is_empty() {
+                    meshes.push(ExtractedMesh { layer, vertices: pm.vertices.clone(), faces });
+                }
+            }
+            EntityKind::Face3d(f3) => {
+                let entry = face3d_by_layer.entry(layer).or_default();
+                let [a, b, c, d_pt] = f3.corners;
+                if let Ok(base) = u32::try_from(entry.0.len()) {
+                    entry.0.push(a);
+                    entry.0.push(b);
+                    entry.0.push(c);
+                    entry.1.push([base, base + 1, base + 2]);
+                    if (d_pt - c).len() > 1e-9 && (d_pt - a).len() > 1e-9 {
+                        entry.0.push(d_pt);
+                        entry.1.push([base, base + 2, base + 3]);
+                    }
+                }
+            }
+            EntityKind::Polyline3d(pl) if pl.points.len() >= 2 => {
+                polylines.push(ExtractedPolyline { layer, points: pl.points.clone(), closed: pl.closed });
+            }
+            EntityKind::LwPolyline(lw) if lw.vertices.len() >= 2 => {
+                let pts = lw.vertices.iter().map(|v| Vec3::new(v.p.x, v.p.y, lw.elevation)).collect();
+                polylines.push(ExtractedPolyline { layer, points: pts, closed: lw.closed });
+            }
+            EntityKind::Line(l) => {
+                polylines.push(ExtractedPolyline { layer, points: vec![l.a, l.b], closed: false });
+            }
+            EntityKind::Point(p) => {
+                points.push(ExtractedPoint { layer, position: p.p });
+            }
+            _ => {}
+        }
+    }
+
+    for (layer, (vertices, faces)) in face3d_by_layer {
+        if !vertices.is_empty() && !faces.is_empty() {
+            meshes.push(ExtractedMesh { layer, vertices, faces });
+        }
+    }
+
+    (meshes, polylines, points)
+}
 
 /// Defensive limits shared across mining/mesh parsers to reject hostile inputs.
 pub const MAX_MINING_VERTICES: usize = 10_000_000;

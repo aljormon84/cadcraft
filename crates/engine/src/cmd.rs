@@ -9,6 +9,7 @@ pub(crate) mod blocks;
 mod clip;
 pub mod clipboard;
 pub mod constraints;
+mod contours;
 mod dimstyle_cli;
 mod dimstyles;
 mod draw;
@@ -232,6 +233,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(draw::specs());
         v.extend(draw2::specs());
         v.extend(face3d::specs());
+        v.extend(contours::specs());
         v.extend(modeling3d::specs());
         v.extend(ops3d::specs());
         v.extend(annotate::specs());

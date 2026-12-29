@@ -328,9 +328,94 @@ pub fn read_datamine(bytes: &[u8], path: &Path) -> Result<Drawing, String> {
     }
 }
 
+/// Export model-space polylines and points as a Datamine ASCII/CSV strings table (`PVALUE,PTN,XP,YP,ZP,LAYER`).
+pub fn write_datamine_strings_csv(d: &Drawing) -> Vec<u8> {
+    use std::fmt::Write;
+
+    let (_, polylines, points) = super::extract_geometry(d);
+    let mut out = String::from("PVALUE,PTN,XP,YP,ZP,LAYER\n");
+    let mut pvalue = 1u32;
+
+    for pl in &polylines {
+        let mut ptn = 1u32;
+        for p in &pl.points {
+            let _ = writeln!(out, "{pvalue},{ptn},{:.6},{:.6},{:.6},{}", p.x, p.y, p.z, pl.layer);
+            ptn = ptn.saturating_add(1);
+        }
+        if pl.closed
+            && let Some(first) = pl.points.first()
+        {
+            let _ = writeln!(out, "{pvalue},{ptn},{:.6},{:.6},{:.6},{}", first.x, first.y, first.z, pl.layer);
+        }
+        pvalue = pvalue.saturating_add(1);
+    }
+
+    for pt in &points {
+        let _ = writeln!(out, "{pvalue},1,{:.6},{:.6},{:.6},{}", pt.position.x, pt.position.y, pt.position.z, pt.layer);
+        pvalue = pvalue.saturating_add(1);
+    }
+
+    out.into_bytes()
+}
+
+/// Export model-space triangulated meshes as a Datamine wireframe `(pt_csv, tr_csv)` pair.
+pub fn write_datamine_wireframe_csv(d: &Drawing) -> (Vec<u8>, Vec<u8>) {
+    use std::fmt::Write;
+
+    let (meshes, _, _) = super::extract_geometry(d);
+    let mut pt_out = String::from("PID,XP,YP,ZP,SURFACE\n");
+    let mut tr_out = String::from("TRIANGLE,PT1,PT2,PT3,SURFACE\n");
+    let mut pid = 1u32;
+    let mut tri_id = 1u32;
+
+    for mesh in &meshes {
+        let base = pid;
+        for v in &mesh.vertices {
+            let _ = writeln!(pt_out, "{pid},{:.6},{:.6},{:.6},{}", v.x, v.y, v.z, mesh.layer);
+            pid = pid.saturating_add(1);
+        }
+        for &[a, b, c] in &mesh.faces {
+            let _ = writeln!(tr_out, "{tri_id},{},{},{},{}", base + a, base + b, base + c, mesh.layer);
+            tri_id = tri_id.saturating_add(1);
+        }
+    }
+
+    (pt_out.into_bytes(), tr_out.into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrips_datamine_strings_and_wireframe_csv() {
+        let mut d = Drawing::new_metric();
+        let _ = d.add(
+            &Space::Model,
+            Common { layer: "CONTOUR_100".into(), ..Common::default() },
+            EntityKind::Polyline3d(Polyline3d {
+                points: vec![Vec3::new(0.0, 0.0, 100.0), Vec3::new(5.0, 0.0, 100.0), Vec3::new(5.0, 5.0, 100.0)],
+                closed: false,
+            }),
+        );
+        super::super::add_polyface(
+            &mut d,
+            "TOPO",
+            vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 5.0)],
+            &[[0, 1, 2]],
+            Vec::new(),
+        );
+        let csv = write_datamine_strings_csv(&d);
+        assert!(is_datamine_ascii(&csv));
+        let re_str = datamine_strings_to_drawing(&parse_datamine_table(&csv).expect("parse csv"));
+        assert_eq!(re_str.model.len(), 1);
+
+        let (pt_csv, tr_csv) = write_datamine_wireframe_csv(&d);
+        let pts = parse_datamine_table(&pt_csv).expect("parse pt");
+        let tris = parse_datamine_table(&tr_csv).expect("parse tr");
+        let re_wf = datamine_wireframe_to_drawing(&pts, &tris).expect("recombine wf");
+        assert_eq!(re_wf.model.len(), 1);
+    }
 
     #[test]
     fn parses_datamine_strings_and_paired_wireframe() {

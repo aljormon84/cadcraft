@@ -349,11 +349,19 @@ fn file_dialog_with(pick: &Pick, filters: &[(&'static str, Vec<&'static str>)]) 
 /// filter's extension, and macOS accepts only listed extensions, replacing any other with the
 /// first one. DWG must be listed for a `.dwg` name to survive, and a drawing opened from DWG
 /// then defaults to DWG; other names keep DXF first.
-fn filters_for_save(name: &str) -> [(&'static str, &'static [&'static str]); 7] {
-    let mut filters: [(&str, &[&str]); 7] = [
+fn filters_for_save(name: &str) -> [(&'static str, &'static [&'static str]); 15] {
+    let mut filters: [(&str, &[&str]); 15] = [
         ("Drawing (DXF)", &["dxf"]),
         ("Drawing (DWG)", &["dwg"]),
         ("Drawing Template (DWT)", &["dwt"]),
+        ("Open Mining Format (OMF)", &["omf"]),
+        ("LandXML 1.2 (XML, LANDXML)", &["landxml", "xml"]),
+        ("Wavefront Mesh (OBJ)", &["obj"]),
+        ("STL Mesh (STL)", &["stl"]),
+        ("String File (STR)", &["str"]),
+        ("Triangulated Surface (DTM)", &["dtm"]),
+        ("Wireframe Surface (TRI, TIN)", &["tri", "tin"]),
+        ("Tabular ASCII/CSV (CSV, ASC)", &["csv", "asc"]),
         ("SVG", &["svg"]),
         ("PNG", &["png"]),
         ("JPEG", &["jpg", "jpeg"]),

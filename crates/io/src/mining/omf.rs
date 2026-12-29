@@ -387,9 +387,154 @@ pub fn read_omf(bytes: &[u8]) -> Result<Drawing, String> {
     Ok(omf_to_drawing(&doc))
 }
 
+fn push_zlib_vec3(buf: &mut Vec<u8>, pts: &[Vec3]) -> Value {
+    let mut raw = Vec::with_capacity(pts.len() * 24);
+    for p in pts {
+        raw.extend_from_slice(&p.x.to_le_bytes());
+        raw.extend_from_slice(&p.y.to_le_bytes());
+        raw.extend_from_slice(&p.z.to_le_bytes());
+    }
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+    let start = buf.len();
+    buf.extend_from_slice(&compressed);
+    serde_json::json!({ "start": start, "length": compressed.len(), "dtype": "<f8" })
+}
+
+fn push_zlib_i32(buf: &mut Vec<u8>, vals: &[u32]) -> Value {
+    let mut raw = Vec::with_capacity(vals.len() * 4);
+    for &v in vals {
+        raw.extend_from_slice(&(v as i32).to_le_bytes());
+    }
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+    let start = buf.len();
+    buf.extend_from_slice(&compressed);
+    serde_json::json!({ "start": start, "length": compressed.len(), "dtype": "<i4" })
+}
+
+/// Export model-space surfaces, 3D polylines, and points to a binary GMG OMF v1 (`.omf`) file.
+pub fn write_omf(d: &Drawing) -> Result<Vec<u8>, String> {
+    let (meshes, polylines, points) = super::extract_geometry(d);
+
+    let mut buf = Vec::with_capacity(OMF_HEADER_LEN + 1024);
+    buf.extend_from_slice(&OMF_MAGIC);
+    let mut ver = [0u8; 32];
+    let ver_bytes = b"OMF-v0.9.0";
+    ver[..ver_bytes.len()].copy_from_slice(ver_bytes);
+    buf.extend_from_slice(&ver);
+    buf.extend_from_slice(&[0x43, 0x41, 0x44, 0x43, 0x52, 0x41, 0x46, 0x54, 0, 0, 0, 0, 0, 0, 0, 1]);
+    buf.extend_from_slice(&0u64.to_le_bytes());
+
+    let mut table = serde_json::Map::new();
+    let mut elem_ids: Vec<Value> = Vec::new();
+    let mut seq = 1usize;
+
+    for mesh in &meshes {
+        let vid = format!("v_{seq}");
+        let tid = format!("t_{seq}");
+        let gid = format!("sg_{seq}");
+        let eid = format!("se_{seq}");
+        seq += 1;
+
+        let v_desc = push_zlib_vec3(&mut buf, &mesh.vertices);
+        let flat_tris: Vec<u32> = mesh.faces.iter().flat_map(|f| f.iter().copied()).collect();
+        let t_desc = push_zlib_i32(&mut buf, &flat_tris);
+
+        table.insert(vid.clone(), serde_json::json!({ "__class__": "Vector3Array", "array": v_desc }));
+        table.insert(tid.clone(), serde_json::json!({ "__class__": "Int3Array", "array": t_desc }));
+        table.insert(gid.clone(), serde_json::json!({ "__class__": "SurfaceGeometry", "vertices": vid, "triangles": tid }));
+        table.insert(eid.clone(), serde_json::json!({ "__class__": "SurfaceElement", "name": mesh.layer, "geometry": gid }));
+        elem_ids.push(Value::String(eid));
+    }
+
+    if !polylines.is_empty() {
+        let mut verts = Vec::new();
+        let mut segs = Vec::new();
+        for pl in &polylines {
+            let base = verts.len() as u32;
+            verts.extend_from_slice(&pl.points);
+            for i in 0..pl.points.len().saturating_sub(1) {
+                segs.push(base + i as u32);
+                segs.push(base + (i + 1) as u32);
+            }
+            if pl.closed && pl.points.len() >= 3 {
+                segs.push(base + (pl.points.len() - 1) as u32);
+                segs.push(base);
+            }
+        }
+        let vid = format!("v_{seq}");
+        let sid = format!("s_{seq}");
+        let gid = format!("lg_{seq}");
+        let eid = format!("le_{seq}");
+        seq += 1;
+
+        let v_desc = push_zlib_vec3(&mut buf, &verts);
+        let s_desc = push_zlib_i32(&mut buf, &segs);
+        table.insert(vid.clone(), serde_json::json!({ "__class__": "Vector3Array", "array": v_desc }));
+        table.insert(sid.clone(), serde_json::json!({ "__class__": "Int2Array", "array": s_desc }));
+        table.insert(gid.clone(), serde_json::json!({ "__class__": "LineSetGeometry", "vertices": vid, "segments": sid }));
+        table.insert(eid.clone(), serde_json::json!({ "__class__": "LineSetElement", "name": "CADCRAFT_LINES", "geometry": gid }));
+        elem_ids.push(Value::String(eid));
+    }
+
+    if !points.is_empty() {
+        let pts: Vec<Vec3> = points.iter().map(|p| p.position).collect();
+        let vid = format!("v_{seq}");
+        let gid = format!("pg_{seq}");
+        let eid = format!("pe_{seq}");
+
+        let v_desc = push_zlib_vec3(&mut buf, &pts);
+        table.insert(vid.clone(), serde_json::json!({ "__class__": "Vector3Array", "array": v_desc }));
+        table.insert(gid.clone(), serde_json::json!({ "__class__": "PointSetGeometry", "vertices": vid }));
+        table.insert(eid.clone(), serde_json::json!({ "__class__": "PointSetElement", "name": "CADCRAFT_POINTS", "geometry": gid }));
+        elem_ids.push(Value::String(eid));
+    }
+
+    table.insert(
+        "project".to_string(),
+        serde_json::json!({
+            "__class__": "Project",
+            "name": "CADCraft Export",
+            "origin": [0.0, 0.0, 0.0],
+            "elements": elem_ids
+        }),
+    );
+
+    let json_start = buf.len() as u64;
+    buf[52..60].copy_from_slice(&json_start.to_le_bytes());
+    let json_bytes = serde_json::to_vec(&Value::Object(table)).map_err(|e| format!("OMF JSON serialize error: {e}"))?;
+    buf.extend_from_slice(&json_bytes);
+    Ok(buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrips_binary_omf_v1_export() {
+        let mut d = Drawing::new_metric();
+        super::super::add_polyface(
+            &mut d,
+            "TOPO_SURF",
+            vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 5.0)],
+            &[[0, 1, 2]],
+            Vec::new(),
+        );
+        let _ = d.add(
+            &Space::Model,
+            Common { layer: "CONTOURS".into(), ..Common::default() },
+            EntityKind::Polyline3d(Polyline3d { points: vec![Vec3::new(0.0, 0.0, 2.0), Vec3::new(5.0, 5.0, 2.0)], closed: false }),
+        );
+        let _ = d.add(
+            &Space::Model,
+            Common { layer: "COLLARS".into(), ..Common::default() },
+            EntityKind::Point(Point { p: Vec3::new(1.0, 2.0, 3.0), angle: 0.0 }),
+        );
+        let bytes = write_omf(&d).expect("write omf");
+        assert!(is_omf(&bytes));
+        let re = read_omf(&bytes).expect("re-read omf");
+        assert_eq!(re.model.len(), 3);
+    }
 
     #[test]
     fn parses_binary_compressed_omf_v1_surface_line_and_points() {
