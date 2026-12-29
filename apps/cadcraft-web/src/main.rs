@@ -143,12 +143,13 @@ mod web {
         // The same writers, with what an image draws short of the drawing (dashed lines past the
         // dash limit), so EXPORT, SAVEAS and PLOT can say so.
         cadcraft_engine::cmd::file::set_noted_io(cadcraft_engine::cmd::file::NotedIo {
-            write: |d, name, background| {
-                let background = match background {
+            write: |d, name, options| {
+                let background = match options.background {
                     cadcraft_engine::cmd::file::ImageBackground::Transparent => cadcraft_io::svg::SvgBackground::Transparent,
                     cadcraft_engine::cmd::file::ImageBackground::White => cadcraft_io::svg::SvgBackground::White,
                 };
-                cadcraft_io::write_framed_noted_with_background(d, name, None, background).map_err(|e| e.to_string())
+                cadcraft_io::write_framed_noted_with_svg(d, name, None, cadcraft_io::svg::SvgOptions { background, true_size: options.true_size })
+                    .map_err(|e| e.to_string())
             },
             plot: |d, space, opts| cadcraft_io::plotter::plot_noted(d, space, opts).map_err(|e| e.to_string()),
         });
@@ -186,7 +187,7 @@ mod web {
                         && let Some((title, _, _)) = cadcraft_engine::autosave::parse_file_name(path)
                     {
                         let bytes = storage.get_item(&key).ok().flatten().map(|s| s.len() as u64).unwrap_or(0);
-                        out.push(cadcraft_engine::autosave::Recoverable { path: path.to_string(), drawing: title, modified: 0, bytes });
+                        out.push(cadcraft_engine::autosave::Recoverable { path: path.to_string(), drawing: title.to_string(), modified: 0, bytes });
                     }
                 }
                 out
