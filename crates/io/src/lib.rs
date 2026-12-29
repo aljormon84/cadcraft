@@ -18,6 +18,8 @@ mod dxf_read;
 mod dxf_table;
 mod dxf_write;
 mod dxf_xref;
+/// Extensible mining & 3D engineering interchange readers (Surpac, GEMS, Datamine, LandXML, OBJ, STL, OMF).
+pub mod mining;
 /// Extensible `.msr` binary resource reader and general CAD converter.
 pub mod msr;
 pub mod pdf;
@@ -111,7 +113,13 @@ pub fn read_recovering(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> 
     match read(bytes, &name) {
         Ok(d) => Ok(d),
         Err(first_err) => {
-            if craft_dwg::is_dwg(bytes) || msr::is_msr(bytes) || matches!(Format::from_path(name.as_ref()), Some(Format::Svg | Format::Svgz)) {
+            let e = ext(&name);
+            if craft_dwg::is_dwg(bytes)
+                || msr::is_msr(bytes)
+                || mining::omf::is_omf(bytes)
+                || matches!(e.as_str(), "msr" | "omf" | "str" | "dtm" | "tri" | "tin" | "landxml" | "obj" | "stl")
+                || matches!(Format::from_path(name.as_ref()), Some(Format::Svg | Format::Svgz))
+            {
                 return Err(first_err);
             }
             let text = String::from_utf8_lossy(bytes);
@@ -156,6 +164,24 @@ thread_local! {
     pub(crate) static CANCEL_IN_DECODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+fn read_mining_or_mesh(bytes: &[u8], name: &Path) -> Option<std::result::Result<Drawing, String>> {
+    if mining::omf::is_omf(bytes) {
+        return Some(mining::omf::read_omf(bytes));
+    }
+    match ext(name).as_str() {
+        "omf" => Some(mining::omf::read_omf(bytes)),
+        "str" => Some(mining::surpac::read_surpac_str(bytes)),
+        "dtm" => Some(mining::surpac::read_surpac_dtm(bytes, name)),
+        "tri" | "tin" => Some(mining::gems::read_gems(bytes)),
+        "obj" => Some(mining::mesh_std::read_obj(bytes)),
+        "stl" => Some(mining::mesh_std::read_stl(bytes)),
+        "landxml" => Some(mining::landxml::read_landxml(bytes)),
+        "xml" if mining::landxml::is_landxml(bytes) => Some(mining::landxml::read_landxml(bytes)),
+        "asc" | "csv" if mining::datamine::is_datamine_ascii(bytes) => Some(mining::datamine::read_datamine(bytes, name)),
+        _ => None,
+    }
+}
+
 /// [`read_source`] with a [`ReadControl`] ([`read_controlled`]).
 fn read_source_with(bytes: &[u8], name: &Path, control: &ReadControl) -> Result<(Drawing, Option<Vec<u8>>)> {
     let stop = || if control.cancelled() { Err(IoError::Cancelled) } else { Ok(()) };
@@ -187,6 +213,11 @@ fn read_source_with(bytes: &[u8], name: &Path, control: &ReadControl) -> Result<
                 IoError::Format(e)
             }
         })?;
+        stop()?;
+        return Ok((d, None));
+    }
+    if let Some(res) = read_mining_or_mesh(bytes, name) {
+        let d = res.map_err(IoError::Format)?;
         stop()?;
         return Ok((d, None));
     }

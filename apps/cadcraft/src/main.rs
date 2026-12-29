@@ -284,7 +284,10 @@ fn filters(pick: &Pick) -> Vec<(&'static str, Vec<&'static str>)> {
     match pick {
         Pick::Open => vec![
             (i18n::t("Drawings (DWG, DXF)"), vec!["dwg", "dxf", "dwt"]),
-            (i18n::t("MSR files (MSR)"), vec!["msr"]),
+            (
+                i18n::t("Mining & 3D files (MSR, OMF, STR, DTM, TRI, TIN, XML, OBJ, STL)"),
+                vec!["msr", "omf", "str", "dtm", "tri", "tin", "landxml", "xml", "obj", "stl", "asc", "csv"],
+            ),
             (i18n::t("SVG drawings (SVG, SVGZ)"), vec!["svg", "svgz"]),
             (i18n::t("PDF files (PDF)"), vec!["pdf"]),
             (i18n::t("All files"), vec!["*"]),
@@ -988,7 +991,16 @@ mod tests {
         let pdf = kinds(&Pick::Pdf);
         assert_eq!(pdf.first(), Some(&vec!["pdf"]));
         assert_eq!(pdf.last(), Some(&vec!["*"]));
-        assert_eq!(kinds(&Pick::Open), [vec!["dwg", "dxf", "dwt"], vec!["msr"], vec!["svg", "svgz"], vec!["pdf"], vec!["*"]]);
+        assert_eq!(
+            kinds(&Pick::Open),
+            [
+                vec!["dwg", "dxf", "dwt"],
+                vec!["msr", "omf", "str", "dtm", "tri", "tin", "landxml", "xml", "obj", "stl", "asc", "csv"],
+                vec!["svg", "svgz"],
+                vec!["pdf"],
+                vec!["*"],
+            ]
+        );
     }
 
     /// A Wayland desktop without the X11 libraries (libxkbcommon-x11 removed, or a package

@@ -85,6 +85,10 @@ name. Detail and gaps: [file-format-parity.md](file-format-parity.md).
 Binary `.msr` files (standard tagged polygons/markers/point patterns and 1024-byte paged
 triangulated surfaces) are read directly through `io::msr` into native CAD entities with extensible
 metadata preservation ([MSR user guide](features/msr-format.md), [MSR AI spec](ai/msr-format.md)).
+Mining and 3D interchange formats (Surpac `.str`/`.dtm`, GEMS `.tri`/`.tin`, Datamine ASCII/CSV,
+LandXML 1.2, Wavefront `.obj`, `.stl`, and GMG OMF v1 `.omf`) are read through `io::mining` into
+native `PolyfaceMesh`, `Polyline3d`, and `Point` entities with domain XDATA preservation
+([mining user guide](features/mining-formats.md), [mining AI spec](ai/mining-formats.md)).
 
 ## Agent control
 
